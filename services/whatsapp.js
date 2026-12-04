@@ -1,10 +1,23 @@
 import { Linking } from 'react-native';
-import { BILLING_API_KEY, BILLING_API_URL } from '../constants/business';
-import { buildMessage } from './billing';
+import { BILLING_API_KEY, BILLING_API_URL, BUSINESS } from '../constants/business';
+import { buildMessage, normalizePhone } from './billing';
 import * as store from './store';
 
 export const isApiMode = () => !!BILLING_API_URL;
 export const modeLabel = () => (isApiMode() ? 'Automatic (WhatsApp Business API)' : 'WhatsApp link (you press Send)');
+
+/** Dairy WhatsApp in international digits (for example 917816015491), or null. */
+export const businessPhone = () => normalizePhone(BUSINESS.whatsappNumber);
+export const businessPhoneLabel = () => {
+  const phone = businessPhone();
+  return phone ? `+${phone}` : '';
+};
+export const businessWaUrl = (text = '') => {
+  const phone = businessPhone();
+  if (!phone) return null;
+  const base = `https://wa.me/${phone}`;
+  return text ? `${base}?text=${encodeURIComponent(text)}` : base;
+};
 
 const attemptsOf = (bill) => (bill.wa?.attempts || 0) + 1;
 

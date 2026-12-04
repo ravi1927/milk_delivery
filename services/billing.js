@@ -167,6 +167,8 @@ export function buildMessage(bill) {
     'Amount = billed days × daily litres × rate. Dates in skip requests are left out.',
   ];
   if (BUSINESS.paymentNote) lines.push('', BUSINESS.paymentNote);
+  const dairyWa = normalizePhone(BUSINESS.whatsappNumber);
+  if (dairyWa) lines.push('', `WhatsApp the dairy on +${dairyWa}`);
   lines.push('', `Thank you,`, `${BUSINESS.name}`);
   return lines.join('\n');
 }

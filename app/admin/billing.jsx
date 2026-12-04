@@ -231,7 +231,10 @@ export default function Billing() {
       {dueNow && dueCount > 0 && (
         <View style={styles.due}><Text style={styles.dueTitle}>Monthly billing is due</Text><Text style={styles.dueText}>{dueCount} customer(s) have no bill up to {niceDate(dueKey)}. Create the bills below and send them.</Text></View>
       )}
-      <View style={styles.mode}><Text style={styles.modeText}>Sending mode: <Text style={{ fontWeight: '900' }}>{wa.modeLabel()}</Text></Text></View>
+      <View style={styles.mode}>
+        <Text style={styles.modeText}>Sending mode: <Text style={{ fontWeight: '900' }}>{wa.modeLabel()}</Text></Text>
+        {!!wa.businessPhoneLabel() && <Text style={styles.modeText}>Dairy WhatsApp: <Text style={{ fontWeight: '900' }}>{wa.businessPhoneLabel()}</Text>. {wa.isApiMode() ? 'Bills are sent from this number automatically.' : 'Sign in to WhatsApp with this number on this phone, then press Send.'}</Text>}
+      </View>
 
       <SectionTitle title="1. Create bills" subtitle={`Bills run from the day after each customer's last bill (or the 1st of the month) up to the end date. The monthly bill day is the ${billingDayFor(today)}th; you can bill any time, e.g. when a customer stops.`} />
       <View style={styles.dateRow}>

@@ -1,5 +1,5 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import Header from '../components/Header';
 import { Field, PrimaryButton, SectionTitle } from '../components/Field';
@@ -10,6 +10,8 @@ import { exportPdf } from '../services/pdf';
 import { invoiceHtml } from '../services/pdfHtml';
 import { billWindow, computeBill, daysInMonth, fmtAmount, fmtLitres, niceDate, normalizePhone, skippedDatesInPeriod } from '../services/billing';
 import { colors } from '../constants/theme';
+import { BUSINESS } from '../constants/business';
+import { businessPhoneLabel, businessWaUrl } from '../services/whatsapp';
 
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -181,6 +183,13 @@ export default function CustomerProfile() {
     } finally { setPwBusy(false); }
   };
 
+  const chatDairy = async () => {
+    const url = businessWaUrl(`Hello ${BUSINESS.name},`);
+    if (!url) return;
+    try { await Linking.openURL(url); }
+    catch { Alert.alert('WhatsApp', 'Could not open WhatsApp. Is it installed on this phone?'); }
+  };
+
   const selectedSkip = skipByDate.get(selected);
   const cells = cellsFor(cursor.year, cursor.month);
 
@@ -216,6 +225,7 @@ export default function CustomerProfile() {
         <Text style={styles.line}>Milk: {customer?.milkQuantity || 'Not set'}</Text>
         <Text style={styles.line}>Rate: {customer ? `${s.money(customer.ratePerLitre)} per litre` : 'Not set'}</Text>
         <Text style={styles.note}>These details can only be changed by the dairy admin.</Text>
+        {!!businessPhoneLabel() && <PrimaryButton title={`WhatsApp ${businessPhoneLabel()}`} secondary onPress={chatDairy} />}
       </View>
 
       <SectionTitle title="Change password" subtitle={user?.email ? `Signed in as ${user.email}` : 'Update the password for this login.'} />

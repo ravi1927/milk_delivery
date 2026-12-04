@@ -15,6 +15,7 @@ const TOKEN = env.WHATSAPP_TOKEN || '';
 const PHONE_NUMBER_ID = env.PHONE_NUMBER_ID || '';
 const TEMPLATE = env.TEMPLATE_NAME || 'milk_bill';
 const LANG = env.TEMPLATE_LANG || 'en';
+const STATIC_TEMPLATE = env.TEMPLATE_BODY_PARAMS === '0';
 const VERIFY_TOKEN = env.VERIFY_TOKEN || '';
 const APP_SECRET = env.APP_SECRET || '';
 const GRAPH = (env.GRAPH_BASE || 'https://graph.facebook.com/v21.0').replace(/\/$/, '');
@@ -49,12 +50,13 @@ const authed = (req) => { const k = String(req.headers['x-api-key'] || ''); retu
 async function sendTemplate(b) {
   const nice = (key) => new Date(`${key}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
   const params = [b.customerName, `${nice(b.periodStart)} to ${nice(b.periodEnd)}`, `${b.litres} L`, `Rs ${b.ratePerLitre}`, `Rs ${b.amount}`];
+  const template = { name: TEMPLATE, language: { code: LANG } };
+  if (!STATIC_TEMPLATE) template.components = [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text: String(text) })) }];
   const res = await fetch(`${GRAPH}/${PHONE_NUMBER_ID}/messages`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${TOKEN}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      messaging_product: 'whatsapp', to: b.phone, type: 'template',
-      template: { name: TEMPLATE, language: { code: LANG }, components: [{ type: 'body', parameters: params.map((text) => ({ type: 'text', text: String(text) })) }] },
+      messaging_product: 'whatsapp', to: b.phone, type: 'template', template,
     }),
   });
   const json = await res.json().catch(() => ({}));
@@ -118,4 +120,4 @@ const server = http.createServer(async (req, res) => {
     return send(res, 500, { error: 'Server error' });
   }
 });
-server.listen(PORT, () => console.log(`Billing relay listening on :${PORT}`));
+server.listen(PORT, '0.0.0.0', () => console.log(`Billing relay listening on :${PORT}`));
