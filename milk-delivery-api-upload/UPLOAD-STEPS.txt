@@ -41,6 +41,21 @@ MILK DELIVERY API — UPLOAD STEPS
 
    Expected: {"user":{...},"token":"..."}
 
+11. WhatsApp bills from a client's phone on mobile data
+   On the server, edit public_html/api/.env and add these lines.
+   Copy WHATSAPP_TOKEN from the computer file backend/.env (do not send that token in chat or email).
+   Copy WHATSAPP_API_KEY from BILLING_API_KEY in constants/business.js.
+
+   WHATSAPP_TOKEN=paste-from-backend-env
+   WHATSAPP_PHONE_NUMBER_ID=1463155956881582
+   WHATSAPP_TEMPLATE_NAME=milk_bill
+   WHATSAPP_TEMPLATE_LANG=en_US
+   WHATSAPP_TEMPLATE_BODY_PARAMS=1
+   WHATSAPP_API_KEY=paste-the-app-billing-api-key
+
+   Upload the new index.php into public_html/api, replacing the old one.
+   Leave the existing database lines in .env as they are.
+
 10. In the Expo app set constants/business.js:
 
    export const API_BASE_URL = 'https://YOUR-DOMAIN.com/api';

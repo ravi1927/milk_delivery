@@ -69,7 +69,7 @@ export function mapDocument({ mapId, interactive }) {
       count += 1;
     });
     if (!count) return;
-    if (count === 1) map.easeTo({ center: bounds.getCenter(), zoom: Math.max(map.getZoom(), 15) });
+    if (count === 1) map.easeTo({ center: bounds.getCenter(), zoom: 16, duration: 500 });
     else map.fitBounds(bounds, { padding: 36, maxZoom: 15, duration: 0 });
   }
   var announced = false;

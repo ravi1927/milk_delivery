@@ -109,9 +109,22 @@ async function proofDataUrl(uri) {
 }
 
 // POST {API_BASE_URL}/delivery-photos as JSON. The server stores the photo and marks that delivery delivered.
-export async function uploadDeliveryProof(deliveryId, uri) {
+export async function uploadDeliveryProof(deliveryId, uri, extra = {}) {
   const imageBase64 = await proofDataUrl(uri);
-  return request('/delivery-photos', { method: 'POST', body: JSON.stringify({ deliveryId, imageBase64 }) });
+  return request('/delivery-photos', {
+    method: 'POST',
+    body: JSON.stringify({
+      deliveryId,
+      imageBase64,
+      litresLabel: extra.litresLabel || '',
+      deliveredAt: extra.deliveredAt || new Date().toISOString(),
+      alreadyStamped: !!extra.alreadyStamped,
+    }),
+  });
+}
+
+export async function updateMyLitres(milkQuantity) {
+  return request('/my-milk', { method: 'POST', body: JSON.stringify({ milkQuantity }) });
 }
 
 export async function cleanupOldPhotos() {

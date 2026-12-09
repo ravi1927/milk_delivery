@@ -38,7 +38,7 @@ async function api(path, options = {}) {
 }
 
 /** Send (or retry) one bill. Always resolves with the updated bill; never throws. */
-export async function sendBill(bill) {
+export async function sendBill(bill, { reminder = false } = {}) {
   if (!bill.phone) {
     return store.updateBillWa(bill.id, { status: 'failed', error: 'Customer mobile number is missing or invalid', attempts: attemptsOf(bill) });
   }
@@ -50,7 +50,7 @@ export async function sendBill(bill) {
         method: 'POST',
         body: JSON.stringify({
           billId: bill.id, phone: bill.phone, customerName: bill.customerName, periodStart: bill.periodStart, periodEnd: bill.periodEnd,
-          milkQuantity: bill.milkQuantity, days: bill.days, litres: bill.litres, ratePerLitre: bill.ratePerLitre, amount: bill.amount, message,
+          milkQuantity: bill.milkQuantity, days: bill.days, litres: bill.litres, ratePerLitre: bill.ratePerLitre, amount: bill.amount, message, reminder,
         }),
       });
       return store.updateBillWa(bill.id, { mode: 'api', status: out.status || 'sent', messageId: out.messageId || null, error: null, attempts: attemptsOf(bill) });

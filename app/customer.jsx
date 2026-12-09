@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import Header from '../components/Header';
@@ -12,6 +12,7 @@ import { billWindow, computeBill, daysInMonth, fmtAmount, fmtLitres, niceDate, n
 import { colors } from '../constants/theme';
 import { BUSINESS } from '../constants/business';
 import { businessPhoneLabel, businessWaUrl } from '../services/whatsapp';
+import ProofImage from '../components/ProofImage';
 
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -34,31 +35,40 @@ function dateFor(year, month, day) {
 
 export default function CustomerProfile() {
   const { user } = useAuth();
-  const today = s.dateKey();
   const now = new Date();
   const [cursor, setCursor] = useState({ year: now.getFullYear(), month: now.getMonth() });
   const [customer, setCustomer] = useState(null);
   const [skips, setSkips] = useState([]);
   const [bills, setBills] = useState([]);
-  const [selected, setSelected] = useState(today);
+  const [selected, setSelected] = useState('');
+  const [showSkip, setShowSkip] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [nextPassword, setNextPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
+  const [litres, setLitres] = useState('');
+  const [milkBusy, setMilkBusy] = useState(false);
+  const [deliveries, setDeliveries] = useState([]);
 
   const load = async () => {
     try {
-      const [customers, skipRows, billRows] = await Promise.all([s.getCustomers(), s.getSkipRequests(), s.getBills()]);
+      const [customers, skipRows, billRows, deliveryRows] = await Promise.all([s.getCustomers(), s.getSkipRequests(), s.getBills(), s.getDeliveries()]);
       const linked = customers.find((c) => String(c.id) === String(user?.customerRecordId));
       const mine = linked || (customers.length === 1 ? customers[0] : null);
       setCustomer(mine);
       setSkips(skipRows);
       setBills(billRows);
+      setDeliveries(deliveryRows);
     } catch (e) { Alert.alert('Could not load profile', e.message); }
   };
   useFocusEffect(useCallback(() => { load(); }, [user?.customerRecordId]));
+
+  useEffect(() => {
+    const match = String(customer?.milkQuantity || '').match(/[\d.]+/);
+    setLitres(match ? match[0] : '');
+  }, [customer?.id, customer?.milkQuantity]);
 
   const mySkips = useMemo(() => {
     const mine = String(user?.customerRecordId || customer?.id || '');
@@ -78,8 +88,8 @@ export default function CustomerProfile() {
 
   const submit = async () => {
     if (busy) return;
-    if (!selected || selected <= today) {
-      Alert.alert('Choose a later date', s.SKIP_DATE_MESSAGE);
+    if (!selected || !s.canSkipDate(selected)) {
+      Alert.alert('Skip closed', s.SKIP_DATE_MESSAGE);
       return;
     }
     setBusy(true);
@@ -105,7 +115,7 @@ export default function CustomerProfile() {
   const undo = (row) => {
     if (busy || !row) return;
     const day = String(row.date || '').slice(0, 10);
-    if (!day || day <= today) {
+    if (!day || !s.canSkipDate(day)) {
       Alert.alert('Cannot undo', s.UNDO_SKIP_MESSAGE);
       return;
     }
@@ -183,6 +193,22 @@ export default function CustomerProfile() {
     } finally { setPwBusy(false); }
   };
 
+  const saveLitres = async () => {
+    if (milkBusy) return;
+    const amount = String(litres || '').trim();
+    if (!amount || Number(amount) <= 0) {
+      Alert.alert('Litres', 'Enter how many litres you want each day.');
+      return;
+    }
+    setMilkBusy(true);
+    try {
+      await s.updateMyLitres(`${amount} L`);
+      await load();
+      Alert.alert('Litres updated', `Daily milk is now ${amount} L. The rate is unchanged.`);
+    } catch (e) { Alert.alert('Could not update litres', e.message); }
+    finally { setMilkBusy(false); }
+  };
+
   const chatDairy = async () => {
     const url = businessWaUrl(`Hello ${BUSINESS.name},`);
     if (!url) return;
@@ -200,12 +226,14 @@ export default function CustomerProfile() {
       {selectedSkip ? (
         <>
           <Text style={styles.line}>Already skipped. Reason: {selectedSkip.reason}</Text>
-          {selected > today ? (
+          {s.canSkipDate(selected) ? (
             <PrimaryButton title={busy ? 'Undoing...' : 'Undo skip'} secondary onPress={() => undo(selectedSkip)} disabled={busy} />
           ) : (
             <Text style={styles.locked}>{s.UNDO_SKIP_MESSAGE}</Text>
           )}
         </>
+      ) : !s.canSkipDate(selected) ? (
+        <Text style={styles.locked}>{s.SKIP_DATE_MESSAGE}</Text>
       ) : (
         <>
           <Field label="Reason for skipping this date" value={reason} onChangeText={setReason} placeholder="Example: Out of town" multiline inputStyle={styles.reasonInput} />
@@ -216,7 +244,7 @@ export default function CustomerProfile() {
   );
 
   return (
-    <ResponsiveContainer avoidKeyboard footer={skipForm}>
+    <ResponsiveContainer avoidKeyboard footer={showSkip && selected ? skipForm : null}>
       <Header title="My profile" subtitle="Your account" />
       <View style={styles.card}>
         <Text style={styles.name}>{customer?.name || user?.name || 'Customer'}</Text>
@@ -224,7 +252,9 @@ export default function CustomerProfile() {
         <Text style={styles.line}>Address: {customer?.address || 'Not set'}</Text>
         <Text style={styles.line}>Milk: {customer?.milkQuantity || 'Not set'}</Text>
         <Text style={styles.line}>Rate: {customer ? `${s.money(customer.ratePerLitre)} per litre` : 'Not set'}</Text>
-        <Text style={styles.note}>These details can only be changed by the dairy admin.</Text>
+        <Field label="Litres per day" value={litres} onChangeText={(value) => setLitres(value.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" placeholder="1" />
+        <Text style={styles.note}>You can change the litres only. The rate stays the same.</Text>
+        <PrimaryButton title={milkBusy ? 'Saving...' : 'Save litres'} onPress={saveLitres} disabled={milkBusy} />
         {!!businessPhoneLabel() && <PrimaryButton title={`WhatsApp ${businessPhoneLabel()}`} secondary onPress={chatDairy} />}
       </View>
 
@@ -266,7 +296,16 @@ export default function CustomerProfile() {
         </View>
       ))}
 
-      <SectionTitle title="Delivery calendar" subtitle="Every date is a delivery day unless you skip it. Choose a date, add a reason, and submit." />
+      <SectionTitle title="Delivery photos" subtitle="Each photo shows the litres and the date and time of delivery." />
+      {!deliveries.some((row) => String(row.customerId) === String(customer?.id || user?.customerRecordId) && row.proofUri) && <Text style={styles.empty}>No delivery photo yet.</Text>}
+      {deliveries.filter((row) => String(row.customerId) === String(customer?.id || user?.customerRecordId) && row.proofUri).slice(-12).reverse().map((row) => (
+        <View key={row.id} style={styles.card}>
+          <Text style={styles.skipDate}>{row.date}{row.deliveredAt ? ` • ${new Date(row.deliveredAt).toLocaleString('en-IN')}` : ''}</Text>
+          <ProofImage uri={row.proofUri} style={styles.proof} />
+        </View>
+      ))}
+
+      <SectionTitle title="Delivery calendar" subtitle="Tap a date to open the skip message. Tomorrow must be skipped by 8:00 PM today." />
       <View style={styles.monthRow}>
         <Pressable style={styles.monthBtn} onPress={() => shiftMonth(-1)}><Text style={styles.monthBtnText}>‹</Text></Pressable>
         <Text style={styles.month}>{monthLabel(cursor.year, cursor.month)}</Text>
@@ -280,7 +319,7 @@ export default function CustomerProfile() {
           const skipped = skipByDate.has(date);
           const isSelected = date === selected;
           return (
-            <Pressable key={date} style={[styles.cell, styles.day, skipped ? styles.skipped : styles.delivery, isSelected && styles.selected]} onPress={() => setSelected(date)}>
+            <Pressable key={date} style={[styles.cell, styles.day, skipped ? styles.skipped : styles.delivery, isSelected && styles.selected]} onPress={() => { setSelected(date); setShowSkip(true); }}>
               <Text style={styles.dayNum}>{day}</Text>
               <Text style={styles.dayTag}>{skipped ? 'Skip' : 'Milk'}</Text>
             </Pressable>
@@ -292,7 +331,7 @@ export default function CustomerProfile() {
       {!mySkips.length && <Text style={styles.empty}>You have not skipped any dates.</Text>}
       {mySkips.map((row) => {
         const day = String(row.date || '').slice(0, 10);
-        const future = day > today;
+        const future = s.canSkipDate(day);
         return (
           <View key={row.id || day} style={styles.skipRow}>
             <View style={styles.skipCopy}>
@@ -343,4 +382,5 @@ const styles = StyleSheet.create({
   locked: { color: colors.warning, marginTop: 6, fontSize: 12, fontWeight: '700', lineHeight: 18 },
   undo: { backgroundColor: colors.infoBg, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
   undoText: { color: colors.primaryDark, fontWeight: '900', fontSize: 13 },
+  proof: { width: '100%', height: 220, borderRadius: 12, marginTop: 10, backgroundColor: '#E7F1F8' },
 });

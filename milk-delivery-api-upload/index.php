@@ -355,10 +355,20 @@ function undoCustomerSkip(PDO $pdo, bool $isCustomer, string $customerRecordId, 
   if (!$row) out(404, ['error'=>'Skip request not found']);
   if ((string)$row['customer_record_id']!==$customerRecordId) out(403, ['error'=>'You can only undo your own skip']);
   $date=substr((string)$row['skip_date'], 0, 10);
-  if ($date<=date('Y-m-d')) out(422, ['error'=>'This delivery day has started, so this skip cannot be undone.']);
+  if (!skipIsOpen($date)) out(422, ['error'=>'It is after 8:00 PM the evening before this delivery, so this skip cannot be undone.']);
   $pdo->prepare('DELETE FROM skip_requests WHERE id=? AND customer_record_id=?')->execute([$id, $customerRecordId]);
   restoreDeliveryStop($pdo, $customerRecordId, $date);
   out(200, ['ok'=>true, 'deletedId'=>$id, 'date'=>$date]);
+}
+function skipIsOpen(string $date): bool {
+  $tz=new DateTimeZone('Asia/Kolkata');
+  $parsed=DateTime::createFromFormat('Y-m-d', $date, $tz);
+  if (!$parsed || $parsed->format('Y-m-d')!==$date) return false;
+  $cutoff=DateTime::createFromFormat('Y-m-d H:i:s', $date.' 20:00:00', $tz);
+  if (!$cutoff) return false;
+  $cutoff->modify('-1 day');
+  $now=new DateTime('now', $tz);
+  return $now < $cutoff;
 }
 function mapSkip(array $r): array {
   $date=(string)($r['skip_date'] ?? '');
@@ -401,6 +411,36 @@ function requestOrigin(): string {
   $host=$_SERVER['HTTP_HOST'] ?? 'localhost';
   $script=$_SERVER['SCRIPT_NAME'] ?? '/index.php';
   return ($https?'https':'http').'://'.$host.$script;
+}
+function stampDeliveryPhoto(string $bytes, string $litres, string $when): string {
+  if (!function_exists('imagecreatefromstring') || $bytes==='') return $bytes;
+  $im=@imagecreatefromstring($bytes);
+  if (!$im) return $bytes;
+  $w=imagesx($im); $h=imagesy($im);
+  if ($w<20 || $h<20) { imagedestroy($im); return $bytes; }
+  $line1=$litres!=='' ? $litres : 'Delivered';
+  $line2=$when;
+  $font='';
+  foreach (['/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf','/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf','C:\\Windows\\Fonts\\arialbd.ttf'] as $candidate) {
+    if (is_file($candidate)) { $font=$candidate; break; }
+  }
+  $white=imagecolorallocate($im, 255, 255, 255);
+  $bar=(int)max(72, $h*0.16);
+  $shade=imagecolorallocatealpha($im, 0, 0, 0, 55);
+  imagefilledrectangle($im, 0, $h-$bar, $w, $h, $shade);
+  if ($font!=='' && function_exists('imagettftext')) {
+    $size=max(18, (int)($w/18));
+    imagettftext($im, $size, 0, 16, $h-$bar+(int)($size*1.35), $white, $font, $line1);
+    imagettftext($im, max(14, (int)($size*0.7)), 0, 16, $h-(int)($bar*0.22), $white, $font, $line2);
+  } else {
+    imagestring($im, 5, 12, $h-$bar+12, $line1, $white);
+    imagestring($im, 5, 12, $h-$bar+34, $line2, $white);
+  }
+  ob_start();
+  imagejpeg($im, null, 82);
+  $out=ob_get_clean();
+  imagedestroy($im);
+  return is_string($out) && strlen($out)>20 ? $out : $bytes;
 }
 function saveProofFile(string $bytes): string {
   if ($bytes==='' || strlen($bytes)>5*1024*1024) out(422, ['error'=>'Photo must be a JPEG, PNG, or WebP image of 5 MB or smaller']);
@@ -505,6 +545,115 @@ function servePhoto(PDO $pdo, array $user, string $photoId): never {
   exit;
 }
 
+function whatsappApiKeyOk(): bool {
+  $expected = envv('WHATSAPP_API_KEY');
+  $got = '';
+  $candidates = [$_SERVER['HTTP_X_API_KEY'] ?? ''];
+  if (function_exists('apache_request_headers')) {
+    foreach (apache_request_headers() as $k => $v) if (strcasecmp((string)$k, 'X-API-Key') === 0) $candidates[] = $v;
+  }
+  foreach ($candidates as $raw) { $token = trim((string)$raw); if ($token !== '') { $got = $token; break; } }
+  if ($expected === '' || $got === '' || strlen($expected) !== strlen($got)) return false;
+  return hash_equals($expected, $got);
+}
+function ensureWhatsappTable(PDO $pdo): void {
+  $pdo->exec("CREATE TABLE IF NOT EXISTS whatsapp_messages (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    bill_id VARCHAR(100) NOT NULL,
+    message_id VARCHAR(190) NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'pending',
+    error_text TEXT NULL,
+    payload JSON NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_wa_bill(bill_id),
+    INDEX idx_wa_message(message_id)
+  ) ENGINE=InnoDB");
+}
+function whatsappBill(PDO $pdo, string $billId): ?array {
+  $q=$pdo->prepare('SELECT bill_id, message_id, status, error_text FROM whatsapp_messages WHERE bill_id=? LIMIT 1');
+  $q->execute([$billId]);
+  $row=$q->fetch();
+  return is_array($row) ? $row : null;
+}
+function saveWhatsappBill(PDO $pdo, string $billId, string $status, ?string $messageId, ?string $error): void {
+  $q=$pdo->prepare('INSERT INTO whatsapp_messages(bill_id,message_id,status,error_text) VALUES(?,?,?,?)
+    ON DUPLICATE KEY UPDATE message_id=COALESCE(VALUES(message_id), message_id), status=VALUES(status), error_text=VALUES(error_text)');
+  $q->execute([$billId, $messageId, $status, $error]);
+}
+function sendWhatsappRaw(array $b, array $payload): string {
+  $token = envv('WHATSAPP_TOKEN');
+  $phoneId = envv('WHATSAPP_PHONE_NUMBER_ID');
+  if ($token === '' || $phoneId === '') out(500, ['error'=>'Server is missing WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID']);
+  $ch = curl_init('https://graph.facebook.com/v21.0/'.$phoneId.'/messages');
+  curl_setopt_array($ch, [
+    CURLOPT_POST=>true,
+    CURLOPT_RETURNTRANSFER=>true,
+    CURLOPT_TIMEOUT=>20,
+    CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$token, 'Content-Type: application/json'],
+    CURLOPT_POSTFIELDS=>json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+  ]);
+  $raw = curl_exec($ch);
+  $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+  $curlError = curl_error($ch);
+  curl_close($ch);
+  if ($raw === false) throw new RuntimeException($curlError !== '' ? $curlError : 'WhatsApp request failed');
+  $json = json_decode((string)$raw, true);
+  if ($code < 200 || $code >= 300) {
+    $msg = is_array($json) ? ($json['error']['error_user_msg'] ?? $json['error']['message'] ?? null) : null;
+    throw new RuntimeException(is_string($msg) && $msg !== '' ? $msg : 'WhatsApp API error '.$code);
+  }
+  return (string)($json['messages'][0]['id'] ?? '');
+}
+function sendWhatsapp(array $b): string {
+  $message=trim((string)($b['message'] ?? ''));
+  if ($message!=='') {
+    try {
+      return sendWhatsappRaw($b, [
+        'messaging_product'=>'whatsapp',
+        'to'=>(string)$b['phone'],
+        'type'=>'text',
+        'text'=>['preview_url'=>false, 'body'=>$message],
+      ]);
+    } catch (Throwable $e) { /* free text is blocked outside the 24-hour window; use the template */ }
+  }
+  return sendWhatsappTemplate($b);
+}
+function sendWhatsappTemplate(array $b): string {
+  $token = envv('WHATSAPP_TOKEN');
+  $phoneId = envv('WHATSAPP_PHONE_NUMBER_ID');
+  if ($token === '' || $phoneId === '') out(500, ['error'=>'Server is missing WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID']);
+  $templateName = envv('WHATSAPP_TEMPLATE_NAME', 'milk_bill');
+  $lang = envv('WHATSAPP_TEMPLATE_LANG', 'en_US');
+  $template = ['name'=>$templateName, 'language'=>['code'=>$lang]];
+  if (envv('WHATSAPP_TEMPLATE_BODY_PARAMS', '1') !== '0') {
+    $endKey=(string)($b['periodEnd'] ?? '');
+    $monthTs=strtotime($endKey.' 12:00:00');
+    $month=$monthTs ? date('F Y', $monthTs) : $endKey;
+    $litresRaw=(float)($b['litres'] ?? 0);
+    $litresText=rtrim(rtrim(number_format($litresRaw, 2, '.', ''), '0'), '.');
+    $amountRaw=(float)($b['amount'] ?? 0);
+    $amountText=rtrim(rtrim(number_format($amountRaw, 2, '.', ''), '0'), '.');
+    $params = [
+      $month,
+      'Dhaara A2 Milk Invoice',
+      $litresText.'L Rs.'.$amountText.'/-',
+      'GPay to 9848281866',
+      'Thank you',
+    ];
+    $template['components'] = [[
+      'type'=>'body',
+      'parameters'=>array_map(static fn(string $text): array => ['type'=>'text', 'text'=>$text], $params),
+    ]];
+  }
+  return sendWhatsappRaw($b, [
+    'messaging_product'=>'whatsapp',
+    'to'=>(string)$b['phone'],
+    'type'=>'template',
+    'template'=>$template,
+  ]);
+}
+
 $method=$_SERVER['REQUEST_METHOD'];
 $path=parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
 $info=(string)($_SERVER['PATH_INFO'] ?? '');
@@ -542,6 +691,42 @@ try {
 
 if ($path === '/health' || str_ends_with($path, '/health')) out(200,['ok'=>true,'service'=>'milk-delivery-api','db'=>true]);
 
+if ($path === '/send-bill' || $path === '/status') {
+  if (!whatsappApiKeyOk()) out(401, ['error'=>'Invalid API key']);
+  ensureWhatsappTable($pdo);
+  if ($path === '/send-bill' && $method === 'POST') {
+    $billId = trim((string)($input['billId'] ?? ''));
+    $phone = preg_replace('/\D/', '', (string)($input['phone'] ?? ''));
+    if ($billId === '' || !preg_match('/^\d{11,15}$/', $phone)) out(400, ['error'=>'billId and a valid phone (digits with country code) are required']);
+    $reminder = !empty($input['reminder']);
+    $existing = whatsappBill($pdo, $billId);
+    if (!$reminder && is_array($existing) && in_array((string)$existing['status'], ['sent', 'delivered', 'read'], true)) {
+      out(200, ['ok'=>true, 'status'=>$existing['status'], 'messageId'=>$existing['message_id'], 'duplicate'=>true]);
+    }
+    try {
+      $input['phone'] = $phone;
+      $messageId = sendWhatsapp($input);
+      saveWhatsappBill($pdo, $billId, 'sent', $messageId !== '' ? $messageId : null, null);
+      out(200, ['ok'=>true, 'status'=>'sent', 'messageId'=>$messageId]);
+    } catch (Throwable $e) {
+      saveWhatsappBill($pdo, $billId, 'failed', null, $e->getMessage());
+      out(502, ['error'=>$e->getMessage()]);
+    }
+  }
+  if ($path === '/status' && $method === 'GET') {
+    $ids = array_slice(array_values(array_filter(array_map('trim', explode(',', (string)($_GET['ids'] ?? ''))))), 0, 500);
+    $statuses = [];
+    if ($ids) {
+      $marks = implode(',', array_fill(0, count($ids), '?'));
+      $q=$pdo->prepare("SELECT bill_id, status, error_text FROM whatsapp_messages WHERE bill_id IN ($marks)");
+      $q->execute($ids);
+      foreach ($q->fetchAll() as $row) $statuses[(string)$row['bill_id']] = ['status'=>$row['status'], 'error'=>$row['error_text'] ?: null];
+    }
+    out(200, ['statuses'=>$statuses]);
+  }
+  out(404, ['error'=>'Not found']);
+}
+
 if ($path === '/auth/login' && $method === 'POST') {
   try {
     $email=strtolower(trim((string)($input['email'] ?? '')));
@@ -559,7 +744,8 @@ if ($path === '/auth/login' && $method === 'POST') {
     try { recordLogin($pdo, (string)$u['id'], (string)$public['role'], (string)($u['password_hash'] ?? ''), true); }
     catch (Throwable $e) { /* sign-in history must not block a valid login */ }
     $token=bin2hex(random_bytes(32)); $hash=hash('sha256',$token);
-    $q=$pdo->prepare('INSERT INTO api_sessions(token_hash,user_id,expires_at) VALUES(?,?,DATE_ADD(NOW(), INTERVAL 7 DAY))');
+    $keepDays=(string)($public['role'] ?? '')==='delivery' ? 365 : 30;
+    $q=$pdo->prepare('INSERT INTO api_sessions(token_hash,user_id,expires_at) VALUES(?,?,DATE_ADD(NOW(), INTERVAL '.$keepDays.' DAY))');
     $q->execute([$hash,$u['id']]);
     $public['token']=$token;
     out(200,['user'=>$public,'token'=>$token]);
@@ -579,12 +765,30 @@ $linkCol=usersHaveCustomerLink($pdo) ? 'u.customer_record_id' : 'NULL AS custome
 $q=$pdo->prepare("SELECT u.id,u.name,u.email,u.role,u.area_id,{$linkCol},u.active FROM api_sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>NOW() LIMIT 1");
 $q->execute([hash('sha256',$token)]); $user=$q->fetch();
 if (!$user || !(int)$user['active']) out(401,['error'=>'Session expired. Please sign in again.']);
+if ((string)($user['role'] ?? '')==='delivery') {
+  $pdo->prepare('UPDATE api_sessions SET expires_at=DATE_ADD(NOW(), INTERVAL 365 DAY) WHERE token_hash=?')->execute([hash('sha256',$token)]);
+}
 $user=publicUser($pdo,$user);
 $admin=$user['role']==='admin';
 $isCustomer=$user['role']==='customer';
 $customerRecordId=(string)($user['customerRecordId'] ?? '');
 
 if ($path === '/me' && $method==='GET') out(200,['user'=>$user]);
+if ($path === '/my-milk' && $method==='POST') {
+  if (!$isCustomer || $customerRecordId==='') out(403, ['error'=>'Only a customer can change daily litres']);
+  $qty=trim((string)($input['milkQuantity'] ?? ''));
+  if ($qty==='' || strlen($qty)>40 || !preg_match('/\d/', $qty)) out(422, ['error'=>'Enter the daily litres, for example 1 L']);
+  $q=$pdo->prepare("SELECT payload FROM app_records WHERE resource='customers' AND record_id=?");
+  $q->execute([$customerRecordId]);
+  $row=$q->fetch();
+  if (!$row) out(404, ['error'=>'Customer record not found']);
+  $payload=json_decode((string)$row['payload'], true);
+  if (!is_array($payload)) $payload=[];
+  $payload['milkQuantity']=$qty;
+  $pdo->prepare("UPDATE app_records SET payload=? WHERE resource='customers' AND record_id=?")
+    ->execute([json_encode($payload, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES), $customerRecordId]);
+  out(200, ['item'=>$payload]);
+}
 if ($path === '/auth/password' && $method==='POST') {
   $current=(string)($input['currentPassword'] ?? '');
   $next=(string)($input['password'] ?? $input['newPassword'] ?? '');
@@ -612,36 +816,39 @@ if ($path === '/auth/password' && $method==='POST') {
 if ($path === '/bootstrap' && $method==='GET') {
   // Ensure one fresh pending delivery row per active customer for today's local server date.
   $today=date('Y-m-d');
+  $routeDays=[$today, date('Y-m-d', strtotime($today.' +1 day'))];
   $q=$pdo->prepare("SELECT payload FROM app_records WHERE resource='customers'"); $q->execute();
   $customers=array_map(fn($r)=>json_decode($r['payload'],true),$q->fetchAll());
-  $q=$pdo->prepare("SELECT record_id FROM app_records WHERE resource='deliveries' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.date'))=?"); $q->execute([$today]);
-  $present=array_flip(array_column($q->fetchAll(),'record_id'));
   $leaveRows=[];
   foreach ($pdo->query("SELECT payload FROM app_records WHERE resource='leave_requests'") as $lr) {
     $leave=json_decode($lr['payload'],true); if (is_array($leave)) $leaveRows[]=$leave;
   }
   $skips=skipKeySet($pdo);
-  foreach ($customers as $c) {
-    if (empty($c['active']) || empty($c['id'])) continue;
-    $rid=$today.'_'.$c['id'];
-    if (!empty($skips[$today.'|'.(string)$c['id']])) { hideSkippedDelivery($pdo, $rid); continue; }
-    $litres=0.0;
-    if (preg_match('/([0-9]*[.,]?[0-9]+)\\s*([a-z]*)/i',(string)($c['milkQuantity'] ?? ''),$m)) {
-      $litres=(float)str_replace(',','.',$m[1]); if (str_starts_with(strtolower($m[2] ?? ''),'m')) $litres/=1000;
-    }
-    $boyId=$c['defaultBoyId'] ?? null;
-    foreach ($leaveRows as $leave) { if (sameId($leave['boyId'] ?? null,$boyId) && ($leave['date'] ?? '')===$today && ($leave['status'] ?? '')==='approved') $boyId=null; }
-    $record=['id'=>$rid,'date'=>$today,'customerId'=>$c['id'],'boyId'=>$boyId,'areaId'=>$c['areaId'] ?? null,'status'=>'pending','expectedLitres'=>$litres,'ratePerLitre'=>(float)($c['ratePerLitre'] ?? 0),'amount'=>$litres*(float)($c['ratePerLitre'] ?? 0)];
-    if (isset($present[$rid])) {
-      $q=$pdo->prepare("SELECT payload FROM app_records WHERE resource='deliveries' AND record_id=?"); $q->execute([$rid]);
-      $old=json_decode((string)($q->fetch()['payload'] ?? 'null'), true);
-      if (is_array($old) && ($old['status'] ?? '')==='pending') {
-        $record=array_merge($old,$record);
-        $pdo->prepare("UPDATE app_records SET payload=? WHERE resource='deliveries' AND record_id=?")->execute([json_encode($record,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$rid]);
+  foreach ($routeDays as $routeDay) {
+    $q=$pdo->prepare("SELECT record_id FROM app_records WHERE resource='deliveries' AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.date'))=?"); $q->execute([$routeDay]);
+    $present=array_flip(array_column($q->fetchAll(),'record_id'));
+    foreach ($customers as $c) {
+      if (empty($c['active']) || empty($c['id'])) continue;
+      $rid=$routeDay.'_'.$c['id'];
+      if (!empty($skips[$routeDay.'|'.(string)$c['id']])) { hideSkippedDelivery($pdo, $rid); continue; }
+      $litres=0.0;
+      if (preg_match('/([0-9]*[.,]?[0-9]+)\\s*([a-z]*)/i',(string)($c['milkQuantity'] ?? ''),$m)) {
+        $litres=(float)str_replace(',','.',$m[1]); if (str_starts_with(strtolower($m[2] ?? ''),'m')) $litres/=1000;
       }
-      continue;
+      $boyId=$c['defaultBoyId'] ?? null;
+      foreach ($leaveRows as $leave) { if (sameId($leave['boyId'] ?? null,$boyId) && ($leave['date'] ?? '')===$routeDay && ($leave['status'] ?? '')==='approved') $boyId=null; }
+      $record=['id'=>$rid,'date'=>$routeDay,'customerId'=>$c['id'],'boyId'=>$boyId,'areaId'=>$c['areaId'] ?? null,'status'=>'pending','expectedLitres'=>$litres,'ratePerLitre'=>(float)($c['ratePerLitre'] ?? 0),'amount'=>$litres*(float)($c['ratePerLitre'] ?? 0)];
+      if (isset($present[$rid])) {
+        $q=$pdo->prepare("SELECT payload FROM app_records WHERE resource='deliveries' AND record_id=?"); $q->execute([$rid]);
+        $old=json_decode((string)($q->fetch()['payload'] ?? 'null'), true);
+        if (is_array($old) && ($old['status'] ?? '')==='pending') {
+          $record=array_merge($old,$record);
+          $pdo->prepare("UPDATE app_records SET payload=? WHERE resource='deliveries' AND record_id=?")->execute([json_encode($record,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$rid]);
+        }
+        continue;
+      }
+      $q=$pdo->prepare("INSERT IGNORE INTO app_records(resource,record_id,payload) VALUES('deliveries',?,?)"); $q->execute([$rid,json_encode($record,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)]);
     }
-    $q=$pdo->prepare("INSERT IGNORE INTO app_records(resource,record_id,payload) VALUES('deliveries',?,?)"); $q->execute([$rid,json_encode($record,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)]);
   }
   $data=[];
   foreach (['areas','customers','deliveries','substitutions','leave_requests','bills'] as $r) {
@@ -688,6 +895,17 @@ if ($path==='/delivery-photos' && $method==='POST') {
   $deliveryId=trim((string)($_POST['deliveryId'] ?? $input['deliveryId'] ?? $input['id'] ?? ''));
   $bytes=readProofBytes($input);
   if ($deliveryId==='' || $bytes==='') out(422,['error'=>'deliveryId and a photo are required']);
+  $litres=trim((string)($input['litresLabel'] ?? ''));
+  $taken=trim((string)($input['deliveredAt'] ?? ''));
+  try {
+    $tz=new DateTimeZone('Asia/Kolkata');
+    $dt=$taken!=='' ? new DateTime($taken) : new DateTime('now', $tz);
+    $dt->setTimezone($tz);
+    $when=$dt->format('d M Y, h:i A');
+  } catch (Throwable $e) {
+    $when=(new DateTime('now', new DateTimeZone('Asia/Kolkata')))->format('d M Y, h:i A');
+  }
+  if (empty($input['alreadyStamped'])) $bytes=stampDeliveryPhoto($bytes, $litres, $when);
   out(201, storeDeliveryProof($pdo, $user, $deliveryId, $bytes));
 }
 if (preg_match('#^/delivery-photos/(\d+)/?$#', $path, $photoMatch) && $method==='GET') servePhoto($pdo, $user, $photoMatch[1]);
@@ -729,7 +947,7 @@ if ($resource==='skip_requests') {
     $reason=trim((string)($patch['reason'] ?? ''));
     $parsed=DateTime::createFromFormat('Y-m-d', $date);
     if (!$parsed || $parsed->format('Y-m-d')!==$date) out(422,['error'=>'Choose a valid date']);
-    if ($date <= date('Y-m-d')) out(422,['error'=>'Choose a date at least one day ahead. Today and past dates cannot be skipped.']);
+    if (!skipIsOpen($date)) out(422,['error'=>'To skip tomorrow’s milk, send the message by 8:00 PM today. After 8:00 PM that delivery cannot be skipped.']);
     if ($reason==='' || strlen($reason)>500) out(422,['error'=>'Enter a reason (500 characters or fewer)']);
     $skipId='skip_'.bin2hex(random_bytes(6));
     try {

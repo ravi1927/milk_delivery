@@ -154,23 +154,30 @@ export const fmtLitres = (n) => `${round2(n)} L`;
 const niceDate = (key) => fromKey(key).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 export { niceDate };
 
+export function billMonthLabel(bill) {
+  const key = bill?.periodEnd || bill?.periodStart;
+  if (!key) return '';
+  return fromKey(key).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+}
+
+function compactLitres(n) {
+  const v = round2(n);
+  return `${Number.isInteger(v) ? v : v.toFixed(2)}L`;
+}
+
+function rupeeSlash(n) {
+  const v = round2(n);
+  return `Rs.${Number.isInteger(v) ? v : v.toFixed(2)}/-`;
+}
+
 export function buildMessage(bill) {
-  const lines = [
-    `Hello ${bill.customerName},`,
-    '',
-    `Your milk bill from ${BUSINESS.name} for ${niceDate(bill.periodStart)} to ${niceDate(bill.periodEnd)}:`,
-    '',
-    `Milk: ${bill.milkQuantity} per day × ${bill.days} billed day${bill.days === 1 ? '' : 's'} = ${fmtLitres(bill.litres)}`,
-    `Skipped days (not charged): ${Number(bill.skippedDays || 0)}`,
-    `Rate: ${fmtAmount(bill.ratePerLitre)} per litre`,
-    `*Total amount to pay: ${fmtAmount(bill.amount)}*`,
-    'Amount = billed days × daily litres × rate. Dates in skip requests are left out.',
-  ];
-  if (BUSINESS.paymentNote) lines.push('', BUSINESS.paymentNote);
-  const dairyWa = normalizePhone(BUSINESS.whatsappNumber);
-  if (dairyWa) lines.push('', `WhatsApp the dairy on +${dairyWa}`);
-  lines.push('', `Thank you,`, `${BUSINESS.name}`);
-  return lines.join('\n');
+  const pay = BUSINESS.paymentNote || `GPay to ${BUSINESS.whatsappNumber}`;
+  return [
+    billMonthLabel(bill),
+    `${BUSINESS.name} Invoice`,
+    `${compactLitres(bill.litres)} ${rupeeSlash(bill.amount)}`,
+    pay,
+  ].join('\n');
 }
 
 export const SENT_STATES = ['sent', 'delivered', 'read'];

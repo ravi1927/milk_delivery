@@ -10,14 +10,17 @@ import CustomerMap from '../components/CustomerMap';
 import { openDirections } from '../services/directions';
 import { hasCoords } from '../services/geo';
 import { colors } from '../constants/theme';
+import { usePhotoStamp } from '../components/stampPhoto';
 
 export default function Deliver() {
   const { id } = useLocalSearchParams();
   const r = useRouter();
   const [row, setRow] = useState();
   const [uri, setUri] = useState();
+  const [proof, setProof] = useState();
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
+  const { stamp, view: stampView } = usePhotoStamp();
 
   const load = async () => {
     try {
@@ -36,7 +39,18 @@ export default function Deliver() {
     saving.current = true;
     setBusy(true);
     try {
-      await store.delivered(id, photoUri);
+      const takenAt = new Date();
+      const litresLabel = row?.c?.milkQuantity || '';
+      const when = takenAt.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      let uploadUri = photoUri;
+      let alreadyStamped = false;
+      if (String(photoUri).startsWith('data:')) {
+        try {
+          uploadUri = await stamp(photoUri, litresLabel || 'Delivered', when);
+          alreadyStamped = true;
+        } catch { uploadUri = photoUri; }
+      }
+      await store.delivered(id, uploadUri, { litresLabel, deliveredAt: takenAt.toISOString(), alreadyStamped });
       Alert.alert('Delivery submitted', 'The customer is marked DELIVERED and the proof is saved for this daily record.', [{ text: 'OK', onPress: () => r.back() }]);
     } catch (e) { Alert.alert('Could not save delivery', e?.message || 'The photo was not uploaded. Check the connection and try again.'); }
     finally { saving.current = false; setBusy(false); }
@@ -55,8 +69,7 @@ export default function Deliver() {
     if (picked.canceled || !picked.assets?.[0]?.uri) return;
     const asset = picked.assets[0];
     setUri(asset.uri);
-    const proof = asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri;
-    await submit(proof);
+    setProof(asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri);
   };
 
   const navigate = () => openDirections({
@@ -85,13 +98,19 @@ export default function Deliver() {
       <SectionTitle title="Customer location" subtitle={pinned ? 'Saved delivery pin. Open directions to navigate there.' : 'No map pin yet. Directions will search the written address.'} />
       {pinned && <CustomerMap height={240} points={[{ latitude: Number(row.c.latitude), longitude: Number(row.c.longitude), title: [row.c.name, row.c.address].filter(Boolean).join(' · ') }]} />}
       <PrimaryButton title="Open directions" secondary onPress={navigate} />
-      <SectionTitle title="Delivery proof" subtitle="Take a clear image after handing over the milk. It uploads and marks this stop delivered right away." />
-      {uri ? <Image source={{ uri }} style={styles.photo} /> : <View style={styles.placeholder}><Text style={styles.camera}>📷</Text><Text style={styles.placeholderText}>No proof image selected</Text></View>}
+      <SectionTitle title="Delivery proof" subtitle="Take the photo. The litres show on it. Tap the litres to submit with the date and time." />
+      {uri ? (
+        <View>
+          <Image source={{ uri }} style={styles.photo} />
+          <View style={styles.stamp}><Text style={styles.stampText}>{row.c?.milkQuantity || 'Milk'}</Text></View>
+        </View>
+      ) : <View style={styles.placeholder}><Text style={styles.camera}>📷</Text><Text style={styles.placeholderText}>No proof image selected</Text></View>}
       <View style={styles.actions}>
         <Pressable style={styles.secondaryBtn} disabled={busy} onPress={() => photo(true)}><Text style={styles.secondaryText}>📷 Take Photo</Text></Pressable>
         <Pressable style={styles.secondaryBtn} disabled={busy} onPress={() => photo(false)}><Text style={styles.secondaryText}>🖼 Gallery</Text></Pressable>
       </View>
-      <PrimaryButton title={busy ? 'Saving...' : 'Submit & Mark Delivered'} onPress={() => submit()} disabled={busy || !uri} />
+      <PrimaryButton title={busy ? 'Saving...' : `Deliver ${row.c?.milkQuantity || 'milk'}`} onPress={() => submit(proof)} disabled={busy || !proof} />
+      {stampView}
     </ResponsiveContainer>
   );
 }
@@ -106,6 +125,8 @@ const styles = StyleSheet.create({
   camera: { fontSize: 48 },
   placeholderText: { color: colors.muted, marginTop: 8 },
   photo: { width: '100%', height: 300, borderRadius: 17, backgroundColor: '#ddd' },
+  stamp: { position: 'absolute', left: 10, right: 10, bottom: 12, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12 },
+  stampText: { color: '#fff', fontWeight: '900', fontSize: 18 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginVertical: 12 },
   secondaryBtn: { flexGrow: 1, flexBasis: '46%', minWidth: 120, backgroundColor: colors.infoBg, borderRadius: 13, padding: 15, alignItems: 'center' },
   secondaryText: { color: colors.primaryDark, fontWeight: '900' },

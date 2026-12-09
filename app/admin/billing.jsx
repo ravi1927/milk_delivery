@@ -3,7 +3,7 @@ import { Alert, AppState, Pressable, StyleSheet, Text, View } from 'react-native
 import { useFocusEffect } from 'expo-router';
 import Header from '../../components/Header';
 import SheetTable from '../../components/SheetTable';
-import { PrimaryButton, SectionTitle } from '../../components/Field';
+import { Field, PrimaryButton, SectionTitle } from '../../components/Field';
 import { ResponsiveContainer } from '../../components/ResponsiveScreen';
 import * as s from '../../services/store';
 import * as wa from '../../services/whatsapp';
@@ -11,7 +11,7 @@ import { exportPdf } from '../../services/pdf';
 import { billsReportHtml, invoiceHtml } from '../../services/pdfHtml';
 import { exportCsv } from '../../services/sheet';
 import {
-  billingDayFor, computeBill, cycleDueKey, defaultStart, fmtAmount, fmtLitres, isBillingDue, isMessageOk,
+  billingDayFor, buildMessage, computeBill, cycleDueKey, defaultStart, fmtAmount, fmtLitres, isBillingDue, isMessageOk,
   lastBilledEnd, messageProblem, niceDate, normalizePhone, round2, shiftKey, skippedDatesInPeriod,
 } from '../../services/billing';
 import { colors } from '../../constants/theme';
@@ -48,6 +48,8 @@ export default function Billing() {
   const [filter, setFilter] = useState('action');
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('');
+  const [picked, setPicked] = useState([]);
+  const [times, setTimes] = useState('1');
   const initialSelect = useRef(false);
   const awaiting = useRef(null);   // link mode: { billId, queue } waiting for the admin to come back from WhatsApp
   const leftApp = useRef(false);
@@ -220,9 +222,26 @@ export default function Billing() {
     { text: 'Cancel', style: 'cancel' }, { text: 'Delete', style: 'destructive', onPress: async () => { await s.deleteBill(b.id); reload(); } },
   ]);
 
-  const shown = bills.filter((b) => (filter === 'action' ? needsAction(b) : filter === 'sent' ? isMessageOk(b) : true)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const counts = { action: bills.filter(needsAction).length, sent: bills.filter(isMessageOk).length };
-  const pendingList = bills.filter(needsAction);
+  const unpaid = bills.filter((b) => !b.paid);
+  const shown = unpaid.filter((b) => (filter === 'action' ? needsAction(b) : filter === 'sent' ? isMessageOk(b) : true)).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+  const counts = { action: unpaid.filter(needsAction).length, sent: unpaid.filter(isMessageOk).length };
+  const pendingList = unpaid.filter(needsAction);
+  const sendTimes = async () => {
+    const n = Math.min(20, Math.max(1, parseInt(times, 10) || 1));
+    const list = unpaid.filter((b) => picked.includes(b.id));
+    if (!list.length) return Alert.alert('Select customers', 'Tick the unpaid bills you want to send.');
+    setBusy(true);
+    try {
+      for (const bill of list) {
+        for (let i = 0; i < n; i += 1) await wa.sendBill(bill, { reminder: true });
+      }
+      Alert.alert('Messages sent', `${list.length} customer(s), ${n} time(s) each.`);
+    } finally { setBusy(false); await reload(); }
+  };
+  const markPaid = (b) => Alert.alert('Mark this bill paid?', `${b.customerName} leaves the billing list. A paid customer is not reminded.`, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Paid', onPress: async () => { await s.updateBill(b.id, { paid: true, paidAt: new Date().toISOString() }); setPicked((cur) => cur.filter((id) => id !== b.id)); reload(); } },
+  ]);
 
   return (
     <ResponsiveContainer>
@@ -234,6 +253,7 @@ export default function Billing() {
       <View style={styles.mode}>
         <Text style={styles.modeText}>Sending mode: <Text style={{ fontWeight: '900' }}>{wa.modeLabel()}</Text></Text>
         {!!wa.businessPhoneLabel() && <Text style={styles.modeText}>Dairy WhatsApp: <Text style={{ fontWeight: '900' }}>{wa.businessPhoneLabel()}</Text>. {wa.isApiMode() ? 'Bills are sent from this number automatically.' : 'Sign in to WhatsApp with this number on this phone, then press Send.'}</Text>}
+        <Text style={styles.modeText}>{`Message:\n${buildMessage({ periodEnd: end, litres: 14, amount: 2310 })}`}</Text>
       </View>
 
       <SectionTitle title="1. Create bills" subtitle={`Bills run from the day after each customer's last bill (or the 1st of the month) up to the end date. The monthly bill day is the ${billingDayFor(today)}th; you can bill any time, e.g. when a customer stops.`} />
@@ -274,9 +294,11 @@ export default function Billing() {
       })}
       <PrimaryButton title={busy ? 'Please wait…' : `Create ${chosen.length} bill(s)`} onPress={generate} disabled={busy || !chosen.length} />
 
-      <SectionTitle title="2. Send on WhatsApp" subtitle="Messages that are not sent or failed stay under “Needs action” so nothing is missed." />
+      <SectionTitle title="2. Send on WhatsApp" subtitle="Paid bills are hidden. On the 31st, bills are created and sent when an admin opens the app. Unpaid bills are reminded once a day from the 1st through the 10th." />
+      <Field label="Times to send the ticked customers" value={times} onChangeText={(value) => setTimes(value.replace(/[^0-9]/g, '').slice(0, 2))} keyboardType="number-pad" placeholder="1" />
+      <PrimaryButton title={busy ? 'Please wait…' : `Send ticked customers ${Math.min(20, Math.max(1, parseInt(times, 10) || 1))} time(s)`} onPress={sendTimes} disabled={busy || !picked.length} />
       <View style={styles.stats}>
-        <View style={styles.stat}><Text style={styles.statV}>{bills.length}</Text><Text style={styles.statL}>Bills</Text></View>
+        <View style={styles.stat}><Text style={styles.statV}>{unpaid.length}</Text><Text style={styles.statL}>Unpaid</Text></View>
         <View style={styles.stat}><Text style={[styles.statV, { color: colors.success }]}>{counts.sent}</Text><Text style={styles.statL}>Sent</Text></View>
         <View style={styles.stat}><Text style={[styles.statV, counts.action ? { color: colors.danger } : null]}>{counts.action}</Text><Text style={styles.statL}>Needs action</Text></View>
       </View>
@@ -295,6 +317,10 @@ export default function Billing() {
         const problem = messageProblem(b);
         return (
           <View key={b.id} style={styles.bill}>
+            <Pressable onPress={() => setPicked((cur) => cur.includes(b.id) ? cur.filter((id) => id !== b.id) : [...cur, b.id])} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <View style={[styles.check, picked.includes(b.id) && styles.checkOn]}>{picked.includes(b.id) && <Text style={styles.tick}>✓</Text>}</View>
+              <Text style={styles.meta}>Tick to send again</Text>
+            </Pressable>
             <View style={styles.billTop}>
               <View style={{ flex: 1 }}>
                 <Text style={styles.name}>{b.customerName}</Text>
@@ -317,6 +343,7 @@ export default function Billing() {
               ) : !isMessageOk(b) ? (
                 <Pressable style={styles.act} disabled={busy} onPress={() => sendOne(b)}><Text style={styles.actTxt}>{b.wa?.status === 'failed' ? 'Retry' : 'Send'}</Text></Pressable>
               ) : null}
+              <Pressable style={styles.act} onPress={() => markPaid(b)}><Text style={styles.actTxt}>Mark paid</Text></Pressable>
               <Pressable style={styles.actGhost} onPress={() => pdfFor(() => invoiceHtml(withSkips(b)), `Bill – ${b.customerName}`)}><Text style={styles.actGhostTxt}>PDF</Text></Pressable>
               <Pressable style={styles.actGhost} onPress={() => remove(b)}><Text style={[styles.actGhostTxt, { color: colors.danger }]}>Delete</Text></Pressable>
             </View>

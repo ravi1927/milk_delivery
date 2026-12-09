@@ -2,7 +2,7 @@ import React, { useCallback, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import Header from '../../components/Header';
-import { Field, PrimaryButton, SectionTitle, SelectField } from '../../components/Field';
+import { DropdownField, Field, PrimaryButton, SectionTitle } from '../../components/Field';
 import { ResponsiveContainer, useResponsiveColumns } from '../../components/ResponsiveScreen';
 import SheetModal from '../../components/SheetModal';
 import * as s from '../../services/store';
@@ -48,11 +48,6 @@ export default function DeliveryBoys() {
     setPassword('');
     setAreaId(boy?.areaId || '');
     setModal(true);
-  };
-
-  const chooseArea = () => {
-    if (!areas.length) return Alert.alert('Add an area first', 'Create a delivery area, then choose it for this boy.');
-    Alert.alert('Select area', '', areas.map((a) => ({ text: a.name, onPress: () => setAreaId(a.id) })));
   };
 
   const save = async () => {
@@ -105,7 +100,7 @@ export default function DeliveryBoys() {
         <Field label="Name" value={name} onChangeText={setName} placeholder="Boy's name" autoComplete="off" />
         <Field label="Email" value={email} onChangeText={setEmail} placeholder="boy@dhaara.com" keyboardType="email-address" autoComplete="off" />
         <Field label={editing ? 'New password' : 'Password'} value={password} onChangeText={setPassword} placeholder={editing ? 'Leave blank to keep the current password' : 'At least 8 characters'} secureTextEntry autoComplete="off" />
-        <SelectField label="Area" valueLabel={areaName(areaId) === 'No area' ? '' : areaName(areaId)} placeholder="Select area" onPress={chooseArea} />
+        <DropdownField label="Area" value={areaId} placeholder="Select area" options={areas.map((area) => ({ value: area.id, label: area.name }))} onChange={setAreaId} />
         <PrimaryButton title={saving ? 'Saving…' : editing ? 'Update boy' : 'Save boy'} onPress={save} disabled={saving} />
         <PrimaryButton title="Cancel" secondary onPress={() => setModal(false)} disabled={saving} />
       </SheetModal>

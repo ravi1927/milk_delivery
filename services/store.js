@@ -6,8 +6,16 @@ import * as api from './apiClient';
 
 const K = { u: 'a2_users', a: 'a2_areas', c: 'a2_customers', d: 'a2_daily_deliveries', sub: 'a2_substitutions', lr: 'a2_leave_requests', s: 'a2_session', bills: 'a2_bills', skips: 'a2_skip_requests' };
 export const dateKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-export const SKIP_DATE_MESSAGE = 'Choose a date at least one day ahead. Today and past dates cannot be skipped.';
-export const UNDO_SKIP_MESSAGE = 'This delivery day has started, so this skip cannot be undone.';
+export const SKIP_CUTOFF_HOUR = 20;
+export const SKIP_DATE_MESSAGE = 'To skip tomorrow’s milk, send the message by 8:00 PM today. After 8:00 PM that delivery cannot be skipped.';
+export const UNDO_SKIP_MESSAGE = 'It is after 8:00 PM the evening before this delivery, so this skip cannot be undone.';
+export function canSkipDate(date, now = new Date()) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return false;
+  const delivery = new Date(`${date}T12:00:00`);
+  delivery.setDate(delivery.getDate() - 1);
+  const cutoff = new Date(delivery.getFullYear(), delivery.getMonth(), delivery.getDate(), SKIP_CUTOFF_HOUR, 0, 0, 0);
+  return now.getTime() < cutoff.getTime();
+}
 export const addDays = (date, amount) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + amount); return d; };
 export const money = n => `₹${Number(n || 0).toFixed(0)}`;
 export const litresFrom = value => parseLitres(value);
@@ -259,9 +267,9 @@ function isLocalProof(uri) {
   return /^(file:|content:|ph:|blob:|data:|assets-library:)/i.test(value);
 }
 
-export async function delivered(id, proofUri) {
+export async function delivered(id, proofUri, extra = {}) {
   if (api.apiEnabled()) {
-    if (isLocalProof(proofUri)) { await api.uploadDeliveryProof(id, proofUri); return; }
+    if (isLocalProof(proofUri)) { await api.uploadDeliveryProof(id, proofUri, extra); return; }
     await api.markDelivered(id, proofUri);
     return;
   }
@@ -453,7 +461,7 @@ export async function requestSkip({ date, reason }) {
   const day = String(date || '');
   const why = String(reason || '').trim();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('Choose a date.');
-  if (day <= dateKey()) throw new Error(SKIP_DATE_MESSAGE);
+  if (!canSkipDate(day)) throw new Error(SKIP_DATE_MESSAGE);
   if (!why) throw new Error('Enter a reason for the skip.');
   if (why.length > 500) throw new Error('Reason must be 500 characters or fewer.');
   if (api.apiEnabled()) return api.save('skip_requests', { date: day, reason: why });
@@ -475,7 +483,7 @@ export async function undoSkip(id) {
   const row = rows.find((r) => same(r.id, key));
   if (!row) throw new Error('Skip request not found.');
   const day = String(row.date || '').slice(0, 10);
-  if (day <= dateKey()) throw new Error(UNDO_SKIP_MESSAGE);
+  if (!canSkipDate(day)) throw new Error(UNDO_SKIP_MESSAGE);
   if (api.apiEnabled()) return api.undoSkip(key);
   const me = await session();
   const mine = me?.customerRecordId;
@@ -606,6 +614,37 @@ export async function createBills(drafts, kind) {
     else await setJson(K.bills, [...existing, ...created]);
   }
   return { created, skipped };
+}
+
+export async function updateMyLitres(milkQuantity) {
+  const qty = String(milkQuantity || '').trim();
+  if (!parseLitres(qty)) throw new Error('Enter the litres per day, for example 1 or 1.5.');
+  const me = await session();
+  const customerId = me?.customerRecordId;
+  if (!customerId) throw new Error('This login is not linked to a customer.');
+  if (api.apiEnabled()) return api.updateMyLitres(qty);
+  const cs = await getCustomers();
+  const current = cs.find((c) => same(c.id, customerId));
+  if (!current) throw new Error('Customer record not found.');
+  const next = { ...current, milkQuantity: qty };
+  await setJson(K.c, cs.map((c) => same(c.id, customerId) ? next : c));
+  const today = dateKey();
+  const litres = litresFrom(qty);
+  const ds = await getDeliveries();
+  await setJson(K.d, ds.map((d) => d.date === today && same(d.customerId, customerId) && d.status === 'pending'
+    ? { ...d, expectedLitres: litres, amount: litres * Number(current.ratePerLitre || 0) }
+    : d));
+  return next;
+}
+
+export async function updateBill(id, patch) {
+  const rows = await getBills();
+  const cur = rows.find((b) => same(b.id, id));
+  if (!cur) return null;
+  const next = { ...cur, ...patch };
+  if (api.apiEnabled()) { await api.save('bills', next); return next; }
+  await setJson(K.bills, rows.map((b) => (same(b.id, id) ? next : b)));
+  return next;
 }
 
 export async function updateBillWa(id, patch) {

@@ -2,7 +2,7 @@ import React, { useCallback, useRef, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import Header from '../../components/Header';
-import { Field, PrimaryButton, SelectField, SectionTitle } from '../../components/Field';
+import { DropdownField, Field, PrimaryButton, SectionTitle } from '../../components/Field';
 import { ResponsiveContainer, useResponsiveColumns } from '../../components/ResponsiveScreen';
 import SheetModal from '../../components/SheetModal';
 import LocationPicker from '../../components/LocationPicker';
@@ -140,7 +140,7 @@ export default function Customers() {
         <Field label="Customer name" value={form.name} onChangeText={onName} placeholder="Enter customer name" />
         <Field label="Mobile number" value={form.phone} onChangeText={(v) => setForm({ ...form, phone: v })} keyboardType="phone-pad" placeholder="10 digit mobile" />
         <Field label="Address" value={form.address} onChangeText={(v) => setForm({ ...form, address: v })} placeholder="House / street / landmark" multiline />
-        <SelectField label="Area" valueLabel={areaName} onPress={() => Alert.alert('Select area', areas.map((a) => a.name).join('\n'), areas.map((a) => ({ text: a.name, onPress: () => setForm({ ...form, areaId: a.id }) })))} />
+        <DropdownField label="Area" value={form.areaId} placeholder="Select area" options={areas.map((area) => ({ value: area.id, label: area.name }))} onChange={(areaId) => setForm({ ...form, areaId })} />
         <LocationPicker
           address={form.address}
           areaName={areaName}

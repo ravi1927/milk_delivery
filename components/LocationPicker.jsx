@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import CustomerMap from './CustomerMap';
@@ -9,18 +9,29 @@ export default function LocationPicker({ address, areaName, latitude, longitude,
   const [busy, setBusy] = useState('');
   const [note, setNote] = useState('');
   const point = parsePoint(latitude, longitude);
+  const lastQuery = useRef('');
 
-  const find = async () => {
+  const find = async (silent = false) => {
     setBusy('search');
     try {
       const hit = await geocodeAddress(address, areaName);
       onChange(hit);
       setNote(hit.label ? `Found: ${hit.label}. Move the pin onto the house if needed.` : 'Address found. Move the pin onto the house if needed.');
     } catch (error) {
-      setNote('');
-      Alert.alert('Address not found', error.message);
+      setNote(silent ? 'Address not found yet. Add the area or city, or drop the pin.' : '');
+      if (!silent) Alert.alert('Address not found', error.message);
     } finally { setBusy(''); }
   };
+
+  useEffect(() => {
+    const text = String(address || '').trim();
+    if (text.length < 8 || text === lastQuery.current) return undefined;
+    const timer = setTimeout(() => {
+      lastQuery.current = text;
+      find(true);
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [address, areaName]);
 
   const here = async () => {
     setBusy('gps');
@@ -54,7 +65,7 @@ export default function LocationPicker({ address, areaName, latitude, longitude,
         points={point ? [{ ...point, title: address || 'Customer' }] : []}
       />
       <View style={styles.row}>
-        <Pressable style={styles.action} onPress={find} disabled={!!busy}>
+        <Pressable style={styles.action} onPress={() => find(false)} disabled={!!busy}>
           {busy === 'search' ? <ActivityIndicator color={colors.primaryDark} /> : <Text style={styles.actionText}>Find address on map</Text>}
         </Pressable>
         <Pressable style={styles.action} onPress={here} disabled={!!busy}>
