@@ -355,7 +355,7 @@ function undoCustomerSkip(PDO $pdo, bool $isCustomer, string $customerRecordId, 
   if (!$row) out(404, ['error'=>'Skip request not found']);
   if ((string)$row['customer_record_id']!==$customerRecordId) out(403, ['error'=>'You can only undo your own skip']);
   $date=substr((string)$row['skip_date'], 0, 10);
-  if (!skipIsOpen($date)) out(422, ['error'=>'It is after 8:00 PM the evening before this delivery, so this skip cannot be undone.']);
+  if (!skipIsOpen($date)) out(422, ['error'=>'It is after 8:00 PM today, so tomorrow’s skip cannot be undone.']);
   $pdo->prepare('DELETE FROM skip_requests WHERE id=? AND customer_record_id=?')->execute([$id, $customerRecordId]);
   restoreDeliveryStop($pdo, $customerRecordId, $date);
   out(200, ['ok'=>true, 'deletedId'=>$id, 'date'=>$date]);
@@ -364,11 +364,12 @@ function skipIsOpen(string $date): bool {
   $tz=new DateTimeZone('Asia/Kolkata');
   $parsed=DateTime::createFromFormat('Y-m-d', $date, $tz);
   if (!$parsed || $parsed->format('Y-m-d')!==$date) return false;
-  $cutoff=DateTime::createFromFormat('Y-m-d H:i:s', $date.' 20:00:00', $tz);
-  if (!$cutoff) return false;
-  $cutoff->modify('-1 day');
   $now=new DateTime('now', $tz);
-  return $now < $cutoff;
+  $tomorrow=(clone $now)->modify('+1 day')->format('Y-m-d');
+  if ($date>$tomorrow) return true;
+  if ($date<$tomorrow) return false;
+  $cutoff=DateTime::createFromFormat('Y-m-d H:i:s', $now->format('Y-m-d').' 20:00:00', $tz);
+  return $cutoff && $now < $cutoff;
 }
 function mapSkip(array $r): array {
   $date=(string)($r['skip_date'] ?? '');
@@ -425,16 +426,21 @@ function stampDeliveryPhoto(string $bytes, string $litres, string $when): string
     if (is_file($candidate)) { $font=$candidate; break; }
   }
   $white=imagecolorallocate($im, 255, 255, 255);
-  $bar=(int)max(72, $h*0.16);
-  $shade=imagecolorallocatealpha($im, 0, 0, 0, 55);
+  $bar=(int)max(120, $h*0.24);
+  $shade=imagecolorallocatealpha($im, 0, 0, 0, 50);
   imagefilledrectangle($im, 0, $h-$bar, $w, $h, $shade);
   if ($font!=='' && function_exists('imagettftext')) {
-    $size=max(18, (int)($w/18));
-    imagettftext($im, $size, 0, 16, $h-$bar+(int)($size*1.35), $white, $font, $line1);
-    imagettftext($im, max(14, (int)($size*0.7)), 0, 16, $h-(int)($bar*0.22), $white, $font, $line2);
+    $size=max(22, (int)($w/16));
+    $size2=max(16, (int)($size*0.62));
+    if ($size+$size2+48>$bar) {
+      $size=max(18, (int)(($bar-48)*0.56));
+      $size2=max(14, (int)(($bar-48)*0.40));
+    }
+    imagettftext($im, $size, 0, 16, $h-$bar+$size+12, $white, $font, $line1);
+    imagettftext($im, $size2, 0, 16, $h-16, $white, $font, $line2);
   } else {
     imagestring($im, 5, 12, $h-$bar+12, $line1, $white);
-    imagestring($im, 5, 12, $h-$bar+34, $line2, $white);
+    imagestring($im, 5, 12, $h-$bar+36, $line2, $white);
   }
   ob_start();
   imagejpeg($im, null, 82);
@@ -787,6 +793,26 @@ if ($path === '/my-milk' && $method==='POST') {
   $payload['milkQuantity']=$qty;
   $pdo->prepare("UPDATE app_records SET payload=? WHERE resource='customers' AND record_id=?")
     ->execute([json_encode($payload, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES), $customerRecordId]);
+  out(200, ['item'=>$payload]);
+}
+if ($path === '/my-payment' && $method==='POST') {
+  if (!$isCustomer || $customerRecordId==='') out(403, ['error'=>'Only a customer can report a payment']);
+  $billId=trim((string)($input['billId'] ?? ''));
+  $ref=trim((string)($input['reference'] ?? ''));
+  if ($billId==='') out(422, ['error'=>'Choose a bill']);
+  if (strlen($ref)>40) out(422, ['error'=>'The payment reference must be 40 characters or fewer']);
+  $q=$pdo->prepare("SELECT payload FROM app_records WHERE resource='bills' AND record_id=?");
+  $q->execute([$billId]);
+  $row=$q->fetch();
+  if (!$row) out(404, ['error'=>'Bill not found']);
+  $payload=json_decode((string)$row['payload'], true);
+  if (!is_array($payload) || (string)($payload['customerId'] ?? '')!==$customerRecordId) out(403, ['error'=>'This bill is not yours']);
+  if (!empty($payload['paid'])) out(422, ['error'=>'This bill is already paid']);
+  $payload['paymentStatus']='reported';
+  $payload['paymentReportedAt']=date(DATE_ATOM);
+  $payload['paymentReference']=$ref;
+  $pdo->prepare("UPDATE app_records SET payload=? WHERE resource='bills' AND record_id=?")
+    ->execute([json_encode($payload, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES), $billId]);
   out(200, ['item'=>$payload]);
 }
 if ($path === '/auth/password' && $method==='POST') {

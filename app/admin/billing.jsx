@@ -86,10 +86,12 @@ export default function Billing() {
     return { c, start, end: effEnd, calc, phone, issue };
   }).filter((p) => p.c.active || !(p.start > p.end)), [customers, bills, deliveries, skips, end, mode]);
 
-  const billable = preview.filter((p) => !p.issue);
+  // A confirmed paid customer stays off this list until the next period has days to bill.
+  const listed = preview.filter((p) => p.start <= p.end);
+  const billable = listed.filter((p) => !p.issue);
   useEffect(() => {
-    if (!initialSelect.current && preview.length) { initialSelect.current = true; setSelected(billable.map((p) => p.c.id)); }
-  }, [preview]);
+    if (!initialSelect.current && listed.length) { initialSelect.current = true; setSelected(billable.map((p) => p.c.id)); }
+  }, [listed]);
   const toggle = (id) => setSelected((x) => (x.includes(id) ? x.filter((y) => y !== id) : [...x, id]));
   const chosen = billable.filter((p) => selected.includes(p.c.id));
   const total = chosen.reduce((n, p) => n + p.calc.amount, 0);
@@ -100,7 +102,7 @@ export default function Billing() {
       : skippedDatesInPeriod(skips, b.customerId, b.periodStart, b.periodEnd).length
   );
   const withSkips = (b) => ({ ...b, skippedDays: skippedOnBill(b) });
-  const billSheet = preview.map((p) => ({
+  const billSheet = listed.map((p) => ({
     id: p.c.id,
     name: p.c.name || 'Customer',
     area: areaName(p.c.areaId),
@@ -114,16 +116,16 @@ export default function Billing() {
     name: 'Total',
     area: '',
     rate: '',
-    billedDays: String(preview.reduce((n, p) => n + p.calc.days, 0)),
-    skippedDays: String(preview.reduce((n, p) => n + p.calc.skippedDays, 0)),
-    litres: fmtLitres(preview.reduce((n, p) => n + p.calc.litres, 0)),
-    amount: fmtAmount(preview.reduce((n, p) => n + p.calc.amount, 0)),
+    billedDays: String(listed.reduce((n, p) => n + p.calc.days, 0)),
+    skippedDays: String(listed.reduce((n, p) => n + p.calc.skippedDays, 0)),
+    litres: fmtLitres(listed.reduce((n, p) => n + p.calc.litres, 0)),
+    amount: fmtAmount(listed.reduce((n, p) => n + p.calc.amount, 0)),
   };
   const downloadBillSheet = async () => {
     try {
       const headers = ['Name', 'Area', 'Rate per litre', 'Billed days', 'Skipped days', 'Litres consumed', 'Amount'];
-      const data = preview.map((p) => [p.c.name || 'Customer', areaName(p.c.areaId), p.calc.rate, p.calc.days, p.calc.skippedDays, p.calc.litres, p.calc.amount]);
-      data.push(['Total', '', '', preview.reduce((n, p) => n + p.calc.days, 0), preview.reduce((n, p) => n + p.calc.skippedDays, 0), round2(preview.reduce((n, p) => n + p.calc.litres, 0)), round2(preview.reduce((n, p) => n + p.calc.amount, 0))]);
+      const data = listed.map((p) => [p.c.name || 'Customer', areaName(p.c.areaId), p.calc.rate, p.calc.days, p.calc.skippedDays, p.calc.litres, p.calc.amount]);
+      data.push(['Total', '', '', listed.reduce((n, p) => n + p.calc.days, 0), listed.reduce((n, p) => n + p.calc.skippedDays, 0), round2(listed.reduce((n, p) => n + p.calc.litres, 0)), round2(listed.reduce((n, p) => n + p.calc.amount, 0))]);
       await exportCsv(`bills-${end}.csv`, headers, data);
     } catch (e) { Alert.alert('CSV failed', e.message); }
   };
@@ -238,9 +240,14 @@ export default function Billing() {
       Alert.alert('Messages sent', `${list.length} customer(s), ${n} time(s) each.`);
     } finally { setBusy(false); await reload(); }
   };
-  const markPaid = (b) => Alert.alert('Mark this bill paid?', `${b.customerName} leaves the billing list. A paid customer is not reminded.`, [
+  const reported = bills.filter((b) => !b.paid && b.paymentStatus === 'reported');
+  const markPaid = (b) => Alert.alert('Mark this bill paid?', `${b.customerName} leaves Billing now and comes back when the next bill is raised.`, [
     { text: 'Cancel', style: 'cancel' },
-    { text: 'Paid', onPress: async () => { await s.updateBill(b.id, { paid: true, paidAt: new Date().toISOString() }); setPicked((cur) => cur.filter((id) => id !== b.id)); reload(); } },
+    { text: 'Paid', onPress: async () => { await s.updateBill(b.id, { paid: true, paidAt: new Date().toISOString(), paymentStatus: 'confirmed' }); setPicked((cur) => cur.filter((id) => id !== b.id)); reload(); } },
+  ]);
+  const rejectPay = (b) => Alert.alert('Payment not received?', `${b.customerName} stays unpaid and can be reminded again.`, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Not received', style: 'destructive', onPress: async () => { await s.updateBill(b.id, { paymentStatus: 'rejected', paymentReference: '', paymentReportedAt: null }); reload(); } },
   ]);
 
   return (
@@ -269,16 +276,16 @@ export default function Billing() {
       </View>
       <Text style={styles.hint}>{mode === 'period' ? 'Amount = billed days × daily litres × rate. A skip request date in the period is not a billed day, so it adds no litres and no amount.' : 'Amount counts delivered days only, and still leaves out any date that has a skip request.'}</Text>
 
-      <SheetTable columns={SHEET_COLUMNS} rows={billSheet} totals={preview.length ? billSheetTotals : null} />
-      <PrimaryButton title="Download CSV • this bill list" secondary onPress={downloadBillSheet} disabled={!preview.length} />
+      <SheetTable columns={SHEET_COLUMNS} rows={billSheet} totals={listed.length ? billSheetTotals : null} />
+      <PrimaryButton title="Download CSV • this bill list" secondary onPress={downloadBillSheet} disabled={!listed.length} />
 
       <View style={styles.selRow}>
         <Text style={styles.selTitle}>{chosen.length} selected • {fmtAmount(total)}</Text>
         <Pressable onPress={() => setSelected(billable.map((p) => p.c.id))}><Text style={styles.link}>Select all</Text></Pressable>
         <Pressable onPress={() => setSelected([])}><Text style={styles.link}>Clear</Text></Pressable>
       </View>
-      {preview.length === 0 && <View style={styles.empty}><Text style={styles.emptyTitle}>No customers yet</Text></View>}
-      {preview.map((p) => {
+      {listed.length === 0 && <View style={styles.empty}><Text style={styles.emptyTitle}>No customers to bill</Text><Text style={styles.meta}>A customer whose payment is confirmed stays hidden until the next bill is raised.</Text></View>}
+      {listed.map((p) => {
         const on = selected.includes(p.c.id);
         return (
           <Pressable key={p.c.id} disabled={!!p.issue} onPress={() => toggle(p.c.id)} style={[styles.pick, on && styles.pickOn, !!p.issue && { opacity: 0.6 }]}>
@@ -294,7 +301,17 @@ export default function Billing() {
       })}
       <PrimaryButton title={busy ? 'Please wait…' : `Create ${chosen.length} bill(s)`} onPress={generate} disabled={busy || !chosen.length} />
 
-      <SectionTitle title="2. Send on WhatsApp" subtitle="Paid bills are hidden. On the 31st, bills are created and sent when an admin opens the app. Unpaid bills are reminded once a day from the 1st through the 10th." />
+      <SectionTitle title="2. Send on WhatsApp" subtitle="After you confirm a payment, that customer is hidden. They come back here when the next bill is raised. Unpaid bills are reminded once a day from the 1st through the 10th." />
+      {reported.map((b) => (
+        <View key={b.id} style={styles.due}>
+          <Text style={styles.dueTitle}>{b.customerName} says this bill is paid</Text>
+          <Text style={styles.dueText}>{fmtAmount(b.amount)} • {b.periodStart} to {b.periodEnd}{b.paymentReference ? ` • reference ${b.paymentReference}` : ''}{b.paymentReportedAt ? ` • ${new Date(b.paymentReportedAt).toLocaleString('en-IN')}` : ''}</Text>
+          <View style={styles.actions}>
+            <Pressable style={styles.act} onPress={() => markPaid(b)}><Text style={styles.actTxt}>Confirm received</Text></Pressable>
+            <Pressable style={styles.actDanger} onPress={() => rejectPay(b)}><Text style={styles.actDangerTxt}>Not received</Text></Pressable>
+          </View>
+        </View>
+      ))}
       <Field label="Times to send the ticked customers" value={times} onChangeText={(value) => setTimes(value.replace(/[^0-9]/g, '').slice(0, 2))} keyboardType="number-pad" placeholder="1" />
       <PrimaryButton title={busy ? 'Please wait…' : `Send ticked customers ${Math.min(20, Math.max(1, parseInt(times, 10) || 1))} time(s)`} onPress={sendTimes} disabled={busy || !picked.length} />
       <View style={styles.stats}>
@@ -327,6 +344,7 @@ export default function Billing() {
                 <Text style={styles.meta}>{b.periodStart} → {b.periodEnd}</Text>
                 <Text style={styles.meta}>Billed days {b.days} • skipped days {skippedOnBill(b)} • {fmtLitres(b.litres)} • {fmtAmount(b.ratePerLitre)} / L</Text>
                 <Text style={styles.meta}>{b.phone ? `+${b.phone}` : 'No valid mobile number'}</Text>
+                {b.paymentStatus === 'reported' && <Text style={styles.meta}>Customer says paid{b.paymentReference ? ` • ${b.paymentReference}` : ''}</Text>}
               </View>
               <View style={{ alignItems: 'flex-end' }}>
                 <Text style={styles.amount}>{fmtAmount(b.amount)}</Text>

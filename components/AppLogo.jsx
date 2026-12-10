@@ -1,12 +1,17 @@
 import React from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { Image } from 'react-native';
 
-export default function AppLogo({ size = 82, radius }) {
-  const r = radius ?? size * 0.22;
+const RATIO = 972 / 484;
+
+export default function AppLogo({ width = 220 }) {
+  const height = Math.round(width / RATIO);
   return (
-    <View style={[styles.wrap, { width: size, height: size, borderRadius: r }]}>
-      <Image source={require('../assets/logo.png')} style={{ width: size, height: size }} resizeMode="cover" />
-    </View>
+    <Image
+      source={require('../assets/logo.png')}
+      style={{ width, height }}
+      resizeMode="contain"
+      accessibilityRole="image"
+      accessibilityLabel="Dhaara A2 Milk"
+    />
   );
 }
-const styles = StyleSheet.create({ wrap: { overflow: 'hidden', backgroundColor: '#fff' } });

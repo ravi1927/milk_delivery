@@ -127,6 +127,10 @@ export async function updateMyLitres(milkQuantity) {
   return request('/my-milk', { method: 'POST', body: JSON.stringify({ milkQuantity }) });
 }
 
+export async function reportPayment(billId, reference = '') {
+  return request('/my-payment', { method: 'POST', body: JSON.stringify({ billId, reference }) });
+}
+
 export async function cleanupOldPhotos() {
   return request('/delivery-photos/cleanup', { method: 'POST', body: '{}' });
 }

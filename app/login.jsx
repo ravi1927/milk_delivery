@@ -41,7 +41,7 @@ export default function LoginScreen() {
         keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
       >
         <View style={styles.brand}>
-          <AppLogo size={128} radius={30} />
+          <AppLogo width={320} />
           <Text style={styles.title}>{BUSINESS.name}</Text>
           <Text style={styles.subtitle}>Smart daily milk delivery management</Text>
         </View>

@@ -54,7 +54,7 @@ async function run() {
   if (dayNum >= 1 && dayNum <= 10) {
     const bills = await store.getBills();
     for (const bill of bills) {
-      if (bill.paid) continue;
+      if (bill.paid || bill.paymentStatus === 'reported') continue;
       if (bill.lastReminderOn === today) continue;
       if (!bill.phone) continue;
       const updated = await sendBill(bill, { reminder: true });

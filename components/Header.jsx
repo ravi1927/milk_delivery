@@ -44,7 +44,7 @@ export default function Header({ title, subtitle, back }) {
             <Ionicons name="chevron-back" size={22} color={colors.primaryDark} />
           </Pressable>
         )}
-        <AppLogo size={42} radius={12} />
+        <AppLogo width={124} />
         <View style={styles.titles}>
           <Text style={styles.title} numberOfLines={1}>{title}</Text>
           {!!subtitle && <Text style={styles.subtitle} numberOfLines={1}>{subtitle}</Text>}

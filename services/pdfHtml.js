@@ -11,7 +11,7 @@ const CSS = `
   body { font-family: -apple-system, 'Segoe UI', Roboto, 'Noto Sans', Arial, sans-serif; color: #153047; font-size: 11px; margin: 0; }
   .head { display: flex; align-items: center; justify-content: space-between; border-bottom: 3px solid #1578C8; padding-bottom: 10px; margin-bottom: 14px; }
   .brand { display: flex; align-items: center; gap: 12px; }
-  .brand img { width: 64px; height: 64px; border-radius: 14px; }
+  .brand img { width: 148px; height: 74px; object-fit: contain; border-radius: 0; }
   .brand h1 { margin: 0; font-size: 20px; color: #07559A; }
   .brand p { margin: 2px 0 0; color: #2D8A36; font-weight: 600; }
   .doc { text-align: right; }

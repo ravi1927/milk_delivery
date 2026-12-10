@@ -15,7 +15,7 @@
       "usesCleartextTraffic": true,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#1578C8"
+        "backgroundColor": "#F4FAFD"
       }
     },
     "ios": {
@@ -34,9 +34,9 @@
         "expo-splash-screen",
         {
           "image": "./assets/logo.png",
-          "imageWidth": 200,
+          "imageWidth": 280,
           "resizeMode": "contain",
-          "backgroundColor": "#FFFFFF"
+          "backgroundColor": "#F4FAFD"
         }
       ],
       "expo-sharing",
@@ -55,6 +55,6 @@
       }
     },
     "icon": "./assets/icon.png",
-    "backgroundColor": "#FFFFFF"
+    "backgroundColor": "#F4FAFD"
   }
 }

@@ -8,12 +8,18 @@ const K = { u: 'a2_users', a: 'a2_areas', c: 'a2_customers', d: 'a2_daily_delive
 export const dateKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 export const SKIP_CUTOFF_HOUR = 20;
 export const SKIP_DATE_MESSAGE = 'To skip tomorrow’s milk, send the message by 8:00 PM today. After 8:00 PM that delivery cannot be skipped.';
-export const UNDO_SKIP_MESSAGE = 'It is after 8:00 PM the evening before this delivery, so this skip cannot be undone.';
+export const LATER_SKIP_MESSAGE = 'This date can be skipped anytime. The 8:00 PM deadline applies only to tomorrow.';
+export const UNDO_SKIP_MESSAGE = 'It is after 8:00 PM today, so tomorrow’s skip cannot be undone.';
 export function canSkipDate(date, now = new Date()) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) return false;
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const tomorrow = new Date(today);
+  tomorrow.setDate(tomorrow.getDate() + 1);
   const delivery = new Date(`${date}T12:00:00`);
-  delivery.setDate(delivery.getDate() - 1);
-  const cutoff = new Date(delivery.getFullYear(), delivery.getMonth(), delivery.getDate(), SKIP_CUTOFF_HOUR, 0, 0, 0);
+  const deliveryDay = new Date(delivery.getFullYear(), delivery.getMonth(), delivery.getDate());
+  if (deliveryDay.getTime() > tomorrow.getTime()) return true;
+  if (deliveryDay.getTime() < tomorrow.getTime()) return false;
+  const cutoff = new Date(today.getFullYear(), today.getMonth(), today.getDate(), SKIP_CUTOFF_HOUR, 0, 0, 0);
   return now.getTime() < cutoff.getTime();
 }
 export const addDays = (date, amount) => { const d = new Date(`${date}T12:00:00`); d.setDate(d.getDate() + amount); return d; };
@@ -634,6 +640,18 @@ export async function updateMyLitres(milkQuantity) {
   await setJson(K.d, ds.map((d) => d.date === today && same(d.customerId, customerId) && d.status === 'pending'
     ? { ...d, expectedLitres: litres, amount: litres * Number(current.ratePerLitre || 0) }
     : d));
+  return next;
+}
+
+export async function reportPayment(billId, reference = '') {
+  const ref = String(reference || '').trim().slice(0, 40);
+  if (api.apiEnabled()) return api.reportPayment(billId, ref);
+  const rows = await getBills();
+  const cur = rows.find((b) => same(b.id, billId));
+  if (!cur) throw new Error('Bill not found.');
+  if (cur.paid) throw new Error('This bill is already paid.');
+  const next = { ...cur, paymentStatus: 'reported', paymentReportedAt: new Date().toISOString(), paymentReference: ref };
+  await setJson(K.bills, rows.map((b) => (same(b.id, billId) ? next : b)));
   return next;
 }
 

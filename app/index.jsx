@@ -25,7 +25,7 @@ export default function Index() {
   return (
     <View style={styles.root}>
       <Animated.View style={[styles.center, { opacity: fade, transform: [{ scale }] }]}>
-        <AppLogo size={170} radius={38} />
+        <AppLogo width={300} />
         <Text style={styles.name}>{BUSINESS.name}</Text>
         <Text style={styles.tag}>{BUSINESS.tagline}</Text>
       </Animated.View>
@@ -34,7 +34,7 @@ export default function Index() {
   );
 }
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
+  root: { flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' },
   center: { alignItems: 'center' },
   name: { marginTop: 22, fontSize: 28, fontWeight: '900', color: colors.primaryDark },
   tag: { marginTop: 4, color: colors.secondaryDark, fontWeight: '700' },

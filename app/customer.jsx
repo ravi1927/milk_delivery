@@ -51,6 +51,8 @@ export default function CustomerProfile() {
   const [litres, setLitres] = useState('');
   const [milkBusy, setMilkBusy] = useState(false);
   const [deliveries, setDeliveries] = useState([]);
+  const [payRef, setPayRef] = useState({});
+  const [payBusy, setPayBusy] = useState('');
 
   const load = async () => {
     try {
@@ -162,6 +164,17 @@ export default function CustomerProfile() {
       : skippedDatesInPeriod(skips, bill.customerId || customer?.id, bill.periodStart, bill.periodEnd).length
   );
 
+  const reportPay = async (bill) => {
+    if (payBusy) return;
+    setPayBusy(bill.id);
+    try {
+      await s.reportPayment(bill.id, payRef[bill.id] || '');
+      await load();
+      Alert.alert('Payment sent to the dairy', 'The admin will confirm it after the GPay payment is received.');
+    } catch (e) { Alert.alert('Could not report payment', e.message); }
+    finally { setPayBusy(''); }
+  };
+
   const savePdf = async (bill, title) => {
     try { await exportPdf(invoiceHtml(bill), title); }
     catch (e) { Alert.alert('PDF failed', e.message); }
@@ -219,10 +232,21 @@ export default function CustomerProfile() {
   const selectedSkip = skipByDate.get(selected);
   const cells = cellsFor(cursor.year, cursor.month);
 
+  const closeSkip = () => {
+    if (busy) return;
+    setShowSkip(false);
+    setReason('');
+  };
+
   const skipForm = (
     <View style={styles.card}>
-      <Text style={styles.selectedLabel}>{selected}</Text>
-      <Text style={styles.hint}>{s.SKIP_DATE_MESSAGE}</Text>
+      <View style={styles.skipHead}>
+        <Text style={styles.selectedLabel}>{selected}</Text>
+        <Pressable onPress={closeSkip} disabled={busy} accessibilityRole="button" accessibilityLabel="Close skip" hitSlop={8} style={styles.closeBtn}>
+          <Text style={styles.closeText}>Close</Text>
+        </Pressable>
+      </View>
+      <Text style={styles.hint}>{selected > s.dateKey(s.addDays(s.dateKey(), 1)) ? s.LATER_SKIP_MESSAGE : s.SKIP_DATE_MESSAGE}</Text>
       {selectedSkip ? (
         <>
           <Text style={styles.line}>Already skipped. Reason: {selectedSkip.reason}</Text>
@@ -279,7 +303,7 @@ export default function CustomerProfile() {
         </View>
       )}
 
-      <SectionTitle title="Saved bills" subtitle="Bills the dairy has already created for you." />
+      <SectionTitle title="Saved bills" subtitle={`Pay by GPay to ${BUSINESS.whatsappNumber}. After you pay, tap I have paid so the dairy can confirm it.`} />
       {!myBills.length && <Text style={styles.empty}>No saved bill yet. The month above is what this period comes to.</Text>}
       {myBills.map((bill) => (
         <View key={bill.id} style={styles.card}>
@@ -289,8 +313,19 @@ export default function CustomerProfile() {
           <Text style={styles.line}>Litres consumed: {fmtLitres(bill.litres)}</Text>
           <Text style={styles.line}>Rate: {fmtAmount(bill.ratePerLitre)} per litre</Text>
           <Text style={styles.amount}>Amount: {fmtAmount(bill.amount)}</Text>
+          <Text style={styles.line}>GPay to {BUSINESS.whatsappNumber}</Text>
           {bill.skippedDays == null && skipCount(bill) > 0 && (
             <Text style={styles.locked}>These skipped days come from your skip requests. This saved amount was worked out before skipped days were taken off.</Text>
+          )}
+          {bill.paid ? (
+            <Text style={styles.note}>Paid{bill.paidAt ? ` on ${new Date(bill.paidAt).toLocaleDateString('en-IN')}` : ''}. The dairy has confirmed this bill.</Text>
+          ) : bill.paymentStatus === 'reported' ? (
+            <Text style={styles.note}>You told the dairy this is paid{bill.paymentReference ? ` (reference ${bill.paymentReference})` : ''}. Waiting for confirmation.</Text>
+          ) : (
+            <>
+              <Field label="GPay reference (optional)" value={payRef[bill.id] || ''} onChangeText={(value) => setPayRef((cur) => ({ ...cur, [bill.id]: value.slice(0, 40) }))} placeholder="UPI reference number" />
+              <PrimaryButton title={payBusy === bill.id ? 'Sending...' : 'I have paid'} onPress={() => reportPay(bill)} disabled={!!payBusy} />
+            </>
           )}
           <PrimaryButton title="Download PDF" secondary onPress={() => savePdf({ ...bill, skippedDays: skipCount(bill) }, `Bill ${bill.periodStart}`)} />
         </View>
@@ -300,12 +335,12 @@ export default function CustomerProfile() {
       {!deliveries.some((row) => String(row.customerId) === String(customer?.id || user?.customerRecordId) && row.proofUri) && <Text style={styles.empty}>No delivery photo yet.</Text>}
       {deliveries.filter((row) => String(row.customerId) === String(customer?.id || user?.customerRecordId) && row.proofUri).slice(-12).reverse().map((row) => (
         <View key={row.id} style={styles.card}>
-          <Text style={styles.skipDate}>{row.date}{row.deliveredAt ? ` • ${new Date(row.deliveredAt).toLocaleString('en-IN')}` : ''}</Text>
+          <Text style={styles.skipDate}>{row.date}{row.deliveredAt ? ` • ${new Date(row.deliveredAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ''}</Text>
           <ProofImage uri={row.proofUri} style={styles.proof} />
         </View>
       ))}
 
-      <SectionTitle title="Delivery calendar" subtitle="Tap a date to open the skip message. Tomorrow must be skipped by 8:00 PM today." />
+      <SectionTitle title="Delivery calendar" subtitle="Tap a date to skip. Tomorrow must be skipped by 8:00 PM today. Later dates can be skipped anytime." />
       <View style={styles.monthRow}>
         <Pressable style={styles.monthBtn} onPress={() => shiftMonth(-1)}><Text style={styles.monthBtnText}>‹</Text></Pressable>
         <Text style={styles.month}>{monthLabel(cursor.year, cursor.month)}</Text>
@@ -371,7 +406,10 @@ const styles = StyleSheet.create({
   dayNum: { fontWeight: '900', color: colors.text },
   dayTag: { fontSize: 9, fontWeight: '800', color: colors.muted, marginTop: 2 },
   selected: { borderColor: colors.primary, borderWidth: 2 },
-  selectedLabel: { fontWeight: '900', color: colors.text, fontSize: 16 },
+  selectedLabel: { fontWeight: '900', color: colors.text, fontSize: 16, flex: 1 },
+  skipHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  closeBtn: { backgroundColor: colors.infoBg, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
+  closeText: { color: colors.primaryDark, fontWeight: '900', fontSize: 13 },
   hint: { color: colors.primaryDark, marginTop: 6, marginBottom: 8, fontSize: 12, fontWeight: '700', lineHeight: 18 },
   reasonInput: { maxHeight: 120 },
   empty: { color: colors.muted, marginBottom: 8 },
@@ -382,5 +420,5 @@ const styles = StyleSheet.create({
   locked: { color: colors.warning, marginTop: 6, fontSize: 12, fontWeight: '700', lineHeight: 18 },
   undo: { backgroundColor: colors.infoBg, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
   undoText: { color: colors.primaryDark, fontWeight: '900', fontSize: 13 },
-  proof: { width: '100%', height: 220, borderRadius: 12, marginTop: 10, backgroundColor: '#E7F1F8' },
+  proof: { width: 120, height: 90, borderRadius: 12, marginTop: 10, backgroundColor: '#E7F1F8' },
 });

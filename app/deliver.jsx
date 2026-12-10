@@ -10,6 +10,7 @@ import CustomerMap from '../components/CustomerMap';
 import { openDirections } from '../services/directions';
 import { hasCoords } from '../services/geo';
 import { colors } from '../constants/theme';
+import { apiEnabled } from '../services/apiClient';
 import { usePhotoStamp } from '../components/stampPhoto';
 
 export default function Deliver() {
@@ -18,6 +19,7 @@ export default function Deliver() {
   const [row, setRow] = useState();
   const [uri, setUri] = useState();
   const [proof, setProof] = useState();
+  const [shotAt, setShotAt] = useState(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const { stamp, view: stampView } = usePhotoStamp();
@@ -34,17 +36,17 @@ export default function Deliver() {
 
   const submit = async (proofUri) => {
     const photoUri = proofUri || uri;
-    if (!photoUri) return Alert.alert('Proof required', 'Take or select a delivery image before submitting.');
+    if (!photoUri) return Alert.alert('Proof required', 'Take a delivery photo before submitting.');
     if (saving.current) return;
     saving.current = true;
     setBusy(true);
     try {
-      const takenAt = new Date();
+      const takenAt = shotAt || new Date();
       const litresLabel = row?.c?.milkQuantity || '';
       const when = takenAt.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
       let uploadUri = photoUri;
       let alreadyStamped = false;
-      if (String(photoUri).startsWith('data:')) {
+      if (!apiEnabled() && String(photoUri).startsWith('data:')) {
         try {
           uploadUri = await stamp(photoUri, litresLabel || 'Delivered', when);
           alreadyStamped = true;
@@ -56,19 +58,15 @@ export default function Deliver() {
     finally { saving.current = false; setBusy(false); }
   };
 
-  const photo = async (camera) => {
+  const photo = async () => {
     if (busy || saving.current) return;
-    let picked;
-    if (camera) {
-      const p = await ImagePicker.requestCameraPermissionsAsync();
-      if (!p.granted) return Alert.alert('Permission required', 'Camera permission is needed to take delivery proof.');
-      picked = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8, base64: true });
-    } else {
-      picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8, base64: true });
-    }
+    const p = await ImagePicker.requestCameraPermissionsAsync();
+    if (!p.granted) return Alert.alert('Permission required', 'Camera permission is needed to take delivery proof.');
+    const picked = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8, base64: true });
     if (picked.canceled || !picked.assets?.[0]?.uri) return;
     const asset = picked.assets[0];
     setUri(asset.uri);
+    setShotAt(new Date());
     setProof(asset.base64 ? `data:image/jpeg;base64,${asset.base64}` : asset.uri);
   };
 
@@ -82,6 +80,7 @@ export default function Deliver() {
 
   if (!row) return <ResponsiveContainer><Header title="Delivery" back /><Text>Loading...</Text></ResponsiveContainer>;
   const pinned = hasCoords(row.c);
+  const shotLabel = (shotAt || new Date()).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   return (
     <ResponsiveContainer>
       <Header title="Complete Delivery" subtitle={row.c?.name} back />
@@ -98,18 +97,22 @@ export default function Deliver() {
       <SectionTitle title="Customer location" subtitle={pinned ? 'Saved delivery pin. Open directions to navigate there.' : 'No map pin yet. Directions will search the written address.'} />
       {pinned && <CustomerMap height={240} points={[{ latitude: Number(row.c.latitude), longitude: Number(row.c.longitude), title: [row.c.name, row.c.address].filter(Boolean).join(' · ') }]} />}
       <PrimaryButton title="Open directions" secondary onPress={navigate} />
-      <SectionTitle title="Delivery proof" subtitle="Take the photo. The litres show on it. Tap the litres to submit with the date and time." />
+      <SectionTitle title="Delivery proof" subtitle="Take the photo. Litres, date and time are written on it. Tap the litres to submit." />
       {uri ? (
         <View>
           <Image source={{ uri }} style={styles.photo} />
-          <View style={styles.stamp}><Text style={styles.stampText}>{row.c?.milkQuantity || 'Milk'}</Text></View>
+          <View style={styles.stampWrap} pointerEvents="box-none">
+            <Pressable style={styles.stamp} disabled={busy || !proof} onPress={() => submit(proof)} accessibilityRole="button" accessibilityLabel={`Submit ${row.c?.milkQuantity || 'delivery'}`}>
+              <Text style={styles.stampText}>{busy ? 'Saving...' : (row.c?.milkQuantity || 'Milk')}</Text>
+              <Text style={styles.stampWhen}>{shotLabel}</Text>
+              <Text style={styles.stampHint}>{busy ? 'Please wait' : 'Tap to submit'}</Text>
+            </Pressable>
+          </View>
         </View>
-      ) : <View style={styles.placeholder}><Text style={styles.camera}>📷</Text><Text style={styles.placeholderText}>No proof image selected</Text></View>}
+      ) : <View style={styles.placeholder}><Text style={styles.camera}>📷</Text><Text style={styles.placeholderText}>Take a photo to show the litres</Text></View>}
       <View style={styles.actions}>
-        <Pressable style={styles.secondaryBtn} disabled={busy} onPress={() => photo(true)}><Text style={styles.secondaryText}>📷 Take Photo</Text></Pressable>
-        <Pressable style={styles.secondaryBtn} disabled={busy} onPress={() => photo(false)}><Text style={styles.secondaryText}>🖼 Gallery</Text></Pressable>
+        <Pressable style={styles.secondaryBtn} disabled={busy} onPress={photo}><Text style={styles.secondaryText}>📷 Take Photo</Text></Pressable>
       </View>
-      <PrimaryButton title={busy ? 'Saving...' : `Deliver ${row.c?.milkQuantity || 'milk'}`} onPress={() => submit(proof)} disabled={busy || !proof} />
       {stampView}
     </ResponsiveContainer>
   );
@@ -125,9 +128,12 @@ const styles = StyleSheet.create({
   camera: { fontSize: 48 },
   placeholderText: { color: colors.muted, marginTop: 8 },
   photo: { width: '100%', height: 300, borderRadius: 17, backgroundColor: '#ddd' },
-  stamp: { position: 'absolute', left: 10, right: 10, bottom: 12, backgroundColor: 'rgba(0,0,0,0.55)', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 12 },
-  stampText: { color: '#fff', fontWeight: '900', fontSize: 18 },
+  stampWrap: { position: 'absolute', left: 0, right: 0, bottom: 16, alignItems: 'center' },
+  stamp: { backgroundColor: colors.primary, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 22, alignItems: 'center', minWidth: 140 },
+  stampText: { color: '#fff', fontWeight: '900', fontSize: 28 },
+  stampWhen: { color: '#fff', fontWeight: '800', fontSize: 13, marginTop: 2 },
+  stampHint: { color: '#fff', fontWeight: '700', fontSize: 12, marginTop: 2 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginVertical: 12 },
-  secondaryBtn: { flexGrow: 1, flexBasis: '46%', minWidth: 120, backgroundColor: colors.infoBg, borderRadius: 13, padding: 15, alignItems: 'center' },
+  secondaryBtn: { flexGrow: 1, flexBasis: '100%', backgroundColor: colors.infoBg, borderRadius: 13, padding: 15, alignItems: 'center' },
   secondaryText: { color: colors.primaryDark, fontWeight: '900' },
 });
