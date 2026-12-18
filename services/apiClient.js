@@ -131,6 +131,19 @@ export async function reportPayment(billId, reference = '') {
   return request('/my-payment', { method: 'POST', body: JSON.stringify({ billId, reference }) });
 }
 
+export async function listTrips() {
+  return request('/trips');
+}
+export async function startTrip() {
+  return request('/trips/start', { method: 'POST', body: '{}' });
+}
+export async function pingTrip({ latitude, longitude }) {
+  return request('/trips/ping', { method: 'POST', body: JSON.stringify({ latitude, longitude }) });
+}
+export async function stopTrip() {
+  return request('/trips/stop', { method: 'POST', body: '{}' });
+}
+
 export async function cleanupOldPhotos() {
   return request('/delivery-photos/cleanup', { method: 'POST', body: '{}' });
 }

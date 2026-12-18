@@ -5,7 +5,7 @@ function cleanPoints(points) {
   return (points || []).map((point) => {
     const parsed = parsePoint(point?.latitude, point?.longitude);
     if (!parsed) return null;
-    return { ...parsed, title: String(point?.title || '').slice(0, 180) };
+    return { ...parsed, title: String(point?.title || '').slice(0, 180), color: point?.color || undefined };
   }).filter(Boolean);
 }
 

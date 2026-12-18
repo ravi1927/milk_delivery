@@ -371,6 +371,65 @@ function skipIsOpen(string $date): bool {
   $cutoff=DateTime::createFromFormat('Y-m-d H:i:s', $now->format('Y-m-d').' 20:00:00', $tz);
   return $cutoff && $now < $cutoff;
 }
+function ensureTripTables(PDO $pdo): void {
+  $pdo->exec("CREATE TABLE IF NOT EXISTS delivery_trips (
+    id VARCHAR(64) PRIMARY KEY,
+    boy_id VARCHAR(64) NOT NULL,
+    trip_date DATE NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'active',
+    km DECIMAL(10,3) NOT NULL DEFAULT 0,
+    started_at DATETIME NOT NULL,
+    stopped_at DATETIME NULL,
+    last_lat DECIMAL(10,7) NULL,
+    last_lng DECIMAL(10,7) NULL,
+    last_at DATETIME NULL,
+    INDEX idx_trips_boy_date (boy_id, trip_date),
+    INDEX idx_trips_status (status)
+  ) ENGINE=InnoDB");
+  $pdo->exec("CREATE TABLE IF NOT EXISTS trip_points (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    trip_id VARCHAR(64) NOT NULL,
+    lat DECIMAL(10,7) NOT NULL,
+    lng DECIMAL(10,7) NOT NULL,
+    recorded_at DATETIME NOT NULL,
+    INDEX idx_trip_points_trip (trip_id)
+  ) ENGINE=InnoDB");
+}
+function haversineKm(float $lat1, float $lng1, float $lat2, float $lng2): float {
+  $earth=6371.0;
+  $dLat=deg2rad($lat2-$lat1);
+  $dLng=deg2rad($lng2-$lng1);
+  $a=sin($dLat/2)**2 + cos(deg2rad($lat1))*cos(deg2rad($lat2))*sin($dLng/2)**2;
+  return 2*$earth*asin(min(1.0, sqrt($a)));
+}
+function userNameById(PDO $pdo, string $id): string {
+  try {
+    $q=$pdo->prepare('SELECT name FROM users WHERE CAST(id AS CHAR)=CAST(? AS CHAR) LIMIT 1');
+    $q->execute([$id]);
+    return (string)($q->fetch()['name'] ?? '');
+  } catch (Throwable $e) { return ''; }
+}
+function mapTripRow(PDO $pdo, array $row): array {
+  return [
+    'id'=>$row['id'],
+    'boyId'=>$row['boy_id'],
+    'boyName'=>userNameById($pdo, (string)$row['boy_id']),
+    'date'=>substr((string)$row['trip_date'],0,10),
+    'status'=>$row['status'],
+    'km'=>round((float)$row['km'], 2),
+    'startedAt'=>$row['started_at'] ?? null,
+    'stoppedAt'=>$row['stopped_at'] ?? null,
+    'latitude'=>$row['last_lat']!==null?(float)$row['last_lat']:null,
+    'longitude'=>$row['last_lng']!==null?(float)$row['last_lng']:null,
+    'lastAt'=>$row['last_at'] ?? null,
+  ];
+}
+function fetchTrip(PDO $pdo, string $id): ?array {
+  $q=$pdo->prepare('SELECT id,boy_id,trip_date,status,km,started_at,stopped_at,last_lat,last_lng,last_at FROM delivery_trips WHERE id=? LIMIT 1');
+  $q->execute([$id]);
+  $row=$q->fetch();
+  return is_array($row)?mapTripRow($pdo, $row):null;
+}
 function mapSkip(array $r): array {
   $date=(string)($r['skip_date'] ?? '');
   if (strlen($date)>10) $date=substr($date,0,10);
@@ -629,7 +688,7 @@ function sendWhatsappTemplate(array $b): string {
   $token = envv('WHATSAPP_TOKEN');
   $phoneId = envv('WHATSAPP_PHONE_NUMBER_ID');
   if ($token === '' || $phoneId === '') out(500, ['error'=>'Server is missing WHATSAPP_TOKEN / WHATSAPP_PHONE_NUMBER_ID']);
-  $templateName = envv('WHATSAPP_TEMPLATE_NAME', 'milk_bill');
+  $templateName = envv('WHATSAPP_TEMPLATE_NAME', 'dhaara_a2_invoice');
   $lang = envv('WHATSAPP_TEMPLATE_LANG', 'en_US');
   $template = ['name'=>$templateName, 'language'=>['code'=>$lang]];
   if (envv('WHATSAPP_TEMPLATE_BODY_PARAMS', '1') !== '0') {
@@ -642,10 +701,7 @@ function sendWhatsappTemplate(array $b): string {
     $amountText=rtrim(rtrim(number_format($amountRaw, 2, '.', ''), '0'), '.');
     $params = [
       $month,
-      'Dhaara A2 Milk Invoice',
       $litresText.'L Rs.'.$amountText.'/-',
-      'GPay to 9848281866',
-      'Thank you',
     ];
     $template['components'] = [[
       'type'=>'body',
@@ -814,6 +870,84 @@ if ($path === '/my-payment' && $method==='POST') {
   $pdo->prepare("UPDATE app_records SET payload=? WHERE resource='bills' AND record_id=?")
     ->execute([json_encode($payload, JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES), $billId]);
   out(200, ['item'=>$payload]);
+}
+if ($path === '/trips' || str_starts_with($path, '/trips/')) {
+  ensureTripTables($pdo);
+  $today=date('Y-m-d');
+  if ($path === '/trips' && $method === 'GET') {
+    if ($admin) {
+      $date=trim((string)($input['date'] ?? $_GET['date'] ?? $today));
+      $q=$pdo->prepare('SELECT id,boy_id,trip_date,status,km,started_at,stopped_at,last_lat,last_lng,last_at FROM delivery_trips WHERE trip_date=? ORDER BY started_at DESC');
+      $q->execute([$date]);
+      $items=array_map(fn($row)=>mapTripRow($pdo,$row), $q->fetchAll());
+      out(200, ['items'=>$items]);
+    }
+    if ((string)($user['role'] ?? '')==='delivery') {
+      $q=$pdo->prepare('SELECT id,boy_id,trip_date,status,km,started_at,stopped_at,last_lat,last_lng,last_at FROM delivery_trips WHERE boy_id=? AND trip_date=? ORDER BY started_at DESC');
+      $q->execute([(string)$user['id'], $today]);
+      $items=array_map(fn($row)=>mapTripRow($pdo,$row), $q->fetchAll());
+      out(200, ['items'=>$items, 'item'=>$items[0] ?? null]);
+    }
+    if ($isCustomer) {
+      if ($customerRecordId==='') out(200, ['item'=>null]);
+      $rid=$today.'_'.$customerRecordId;
+      $q=$pdo->prepare("SELECT payload FROM app_records WHERE resource='deliveries' AND record_id=?");
+      $q->execute([$rid]);
+      $delivery=json_decode((string)($q->fetch()['payload'] ?? 'null'), true);
+      $boyId=(string)($delivery['boyId'] ?? '');
+      if ($boyId==='') out(200, ['item'=>null]);
+      $q=$pdo->prepare("SELECT id,boy_id,trip_date,status,km,started_at,stopped_at,last_lat,last_lng,last_at FROM delivery_trips WHERE boy_id=? AND trip_date=? AND status='active' ORDER BY started_at DESC LIMIT 1");
+      $q->execute([$boyId, $today]);
+      $row=$q->fetch();
+      out(200, ['item'=>is_array($row)?mapTripRow($pdo,$row):null]);
+    }
+    out(403, ['error'=>'You cannot view trips']);
+  }
+  if ($path === '/trips/start' && $method === 'POST') {
+    if ((string)($user['role'] ?? '')!=='delivery') out(403, ['error'=>'Only a delivery boy can start a trip']);
+    $boyId=(string)$user['id'];
+    $q=$pdo->prepare("SELECT id FROM delivery_trips WHERE boy_id=? AND trip_date=? AND status='active' LIMIT 1");
+    $q->execute([$boyId, $today]);
+    $existing=$q->fetch();
+    if ($existing) out(200, ['item'=>fetchTrip($pdo, (string)$existing['id'])]);
+    $id='trip_'.bin2hex(random_bytes(8));
+    $pdo->prepare('INSERT INTO delivery_trips(id,boy_id,trip_date,status,km,started_at) VALUES(?,?,?,?,0,NOW())')
+      ->execute([$id, $boyId, $today, 'active']);
+    out(201, ['item'=>fetchTrip($pdo, $id)]);
+  }
+  if ($path === '/trips/ping' && $method === 'POST') {
+    if ((string)($user['role'] ?? '')!=='delivery') out(403, ['error'=>'Only a delivery boy can send location']);
+    $lat=(float)($input['latitude'] ?? 0);
+    $lng=(float)($input['longitude'] ?? 0);
+    if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180 || ($lat==0.0 && $lng==0.0)) out(422, ['error'=>'A valid location is required']);
+    $boyId=(string)$user['id'];
+    $q=$pdo->prepare("SELECT id,last_lat,last_lng,km FROM delivery_trips WHERE boy_id=? AND trip_date=? AND status='active' LIMIT 1");
+    $q->execute([$boyId, $today]);
+    $row=$q->fetch();
+    if (!$row) out(409, ['error'=>'Start the trip before sending location']);
+    $add=0.0;
+    if ($row['last_lat']!==null && $row['last_lng']!==null) {
+      $delta=haversineKm((float)$row['last_lat'], (float)$row['last_lng'], $lat, $lng);
+      if ($delta>=0.012 && $delta<2.5) $add=$delta;
+    }
+    $km=(float)$row['km']+$add;
+    $pdo->prepare('UPDATE delivery_trips SET km=?, last_lat=?, last_lng=?, last_at=NOW() WHERE id=?')
+      ->execute([$km, $lat, $lng, $row['id']]);
+    $pdo->prepare('INSERT INTO trip_points(trip_id,lat,lng,recorded_at) VALUES(?,?,?,NOW())')
+      ->execute([$row['id'], $lat, $lng]);
+    out(200, ['item'=>fetchTrip($pdo, (string)$row['id'])]);
+  }
+  if ($path === '/trips/stop' && $method === 'POST') {
+    if ((string)($user['role'] ?? '')!=='delivery') out(403, ['error'=>'Only a delivery boy can stop a trip']);
+    $boyId=(string)$user['id'];
+    $q=$pdo->prepare("SELECT id FROM delivery_trips WHERE boy_id=? AND trip_date=? AND status='active' LIMIT 1");
+    $q->execute([$boyId, $today]);
+    $row=$q->fetch();
+    if (!$row) out(200, ['item'=>null]);
+    $pdo->prepare("UPDATE delivery_trips SET status='stopped', stopped_at=NOW() WHERE id=?")->execute([$row['id']]);
+    out(200, ['item'=>fetchTrip($pdo, (string)$row['id'])]);
+  }
+  out(404, ['error'=>'Trip endpoint not found']);
 }
 if ($path === '/auth/password' && $method==='POST') {
   $current=(string)($input['currentPassword'] ?? '');

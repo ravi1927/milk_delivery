@@ -173,7 +173,7 @@ function rupeeSlash(n) {
 export function buildMessage(bill) {
   const pay = BUSINESS.paymentNote || `GPay to ${BUSINESS.whatsappNumber}`;
   return [
-    billMonthLabel(bill),
+    `For ${billMonthLabel(bill)}`,
     `${BUSINESS.name} Invoice`,
     `${compactLitres(bill.litres)} ${rupeeSlash(bill.amount)}`,
     pay,

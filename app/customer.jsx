@@ -13,6 +13,8 @@ import { colors } from '../constants/theme';
 import { BUSINESS } from '../constants/business';
 import { businessPhoneLabel, businessWaUrl } from '../services/whatsapp';
 import ProofImage from '../components/ProofImage';
+import LiveTripMap from '../components/LiveTripMap';
+import { liveTrip } from '../services/trips';
 
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -53,6 +55,7 @@ export default function CustomerProfile() {
   const [deliveries, setDeliveries] = useState([]);
   const [payRef, setPayRef] = useState({});
   const [payBusy, setPayBusy] = useState('');
+  const [trip, setTrip] = useState(null);
 
   const load = async () => {
     try {
@@ -65,7 +68,16 @@ export default function CustomerProfile() {
       setDeliveries(deliveryRows);
     } catch (e) { Alert.alert('Could not load profile', e.message); }
   };
-  useFocusEffect(useCallback(() => { load(); }, [user?.customerRecordId]));
+  useFocusEffect(useCallback(() => {
+    load();
+    let timer;
+    const refreshTrip = async () => {
+      try { setTrip(await liveTrip()); } catch { setTrip(null); }
+    };
+    refreshTrip();
+    timer = setInterval(refreshTrip, 8000);
+    return () => clearInterval(timer);
+  }, [user?.customerRecordId]));
 
   useEffect(() => {
     const match = String(customer?.milkQuantity || '').match(/[\d.]+/);
@@ -270,6 +282,12 @@ export default function CustomerProfile() {
   return (
     <ResponsiveContainer avoidKeyboard footer={showSkip && selected ? skipForm : null}>
       <Header title="My profile" subtitle="Your account" />
+      <LiveTripMap
+        trip={trip}
+        home={customer}
+        title="Track your delivery"
+        subtitle={trip?.status === 'active' ? `${trip.boyName || 'Your delivery boy'} is on the way.` : 'When the delivery boy taps Start, you will see him on this map, like Rapido.'}
+      />
       <View style={styles.card}>
         <Text style={styles.name}>{customer?.name || user?.name || 'Customer'}</Text>
         <Text style={styles.line}>Phone: {customer?.phone || 'Not set'}</Text>

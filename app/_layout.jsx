@@ -4,6 +4,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { homeForRole } from '../services/roles';
+import '../services/tripTask';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 

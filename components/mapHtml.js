@@ -53,7 +53,7 @@ export function mapDocument({ mapId, interactive }) {
     var count = 0;
     (list || []).forEach(function (p) {
       if (typeof p.latitude !== 'number' || typeof p.longitude !== 'number') return;
-      var marker = new maplibregl.Marker({ color: '#1578C8', draggable: INTERACTIVE && list.length === 1 })
+      var marker = new maplibregl.Marker({ color: p.color || '#1578C8', draggable: INTERACTIVE && list.length === 1 })
         .setLngLat([p.longitude, p.latitude]);
       if (p.title) marker.setPopup(new maplibregl.Popup({ offset: 24 }).setText(String(p.title)));
       if (INTERACTIVE) {

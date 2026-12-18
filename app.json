@@ -24,7 +24,8 @@
       "infoPlist": {
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true
-        }
+        },
+        "UIBackgroundModes": ["location"]
       }
     },
     "plugins": [
@@ -44,7 +45,10 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Dhaara A2 Milk uses your location when you pin a customer for delivery."
+          "locationWhenInUsePermission": "Dhaara A2 Milk uses your location to show the delivery boy on the map and to pin a customer.",
+          "locationAlwaysAndWhenInUsePermission": "Dhaara A2 Milk tracks the delivery boy after Start is tapped, so the admin and the customer can see the live route.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
         }
       ]
     ],
