@@ -1,0 +1,13 @@
+teams-ear-alert — copy this folder to your Windows PC
+
+1) Install Node.js 22+ from https://nodejs.org
+2) Open PowerShell in this folder
+3) Run:  .\scripts\setup-windows.ps1
+4) Create an Azure app (see README.md) and put the client ID in .env
+5) Run:  npm run login
+6) Set Bluetooth earphones as Windows default sound output
+7) Run:  npm run watch
+8) Optional voice test:  npm run demo-speak
+
+When Priya messages you in Teams, you should hear:
+  "Priya messaged you. <her message>"

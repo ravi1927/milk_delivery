@@ -1,0 +1,10 @@
+node_modules
+.env
+.env.local
+.agent-serve
+memory
+data/token.json
+data/watcher-state.json
+data/recent-alerts.json
+*-teams-app.zip
+teams-ear-alert.zip
