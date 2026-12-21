@@ -1,0 +1,28 @@
+{
+  "name": "teams-ear-alert",
+  "private": true,
+  "type": "module",
+  "description": "Speak Microsoft Teams messages through Windows (Bluetooth) audio",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "setup": "node -e \"const fs=require('fs'); if(!fs.existsSync('.env')) fs.copyFileSync('.env.example','.env');\" && npm install",
+    "login": "tsx scripts/login.ts",
+    "watch": "tsx scripts/watch.ts",
+    "watch:once": "tsx scripts/watch.ts --once",
+    "demo-speak": "tsx scripts/demo-speak.ts",
+    "agent": "agent-sdk dev",
+    "dev": "agent-sdk dev"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "@grok/agent-sdk": "^0.8.4",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.14.0",
+    "tsx": "^4.20.5",
+    "typescript": "6.0.3"
+  }
+}
